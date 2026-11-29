@@ -55,7 +55,7 @@ with open('logs/ledgerpoint-audit.tsv',encoding='utf-8-sig',newline='') as f:
         if not {'timestamp_utc','actor','operation','target','result','details'} <= r.keys():
             raise SystemExit('Unexpected audit TSV header; no data sent.')
         op=(r['operation'] or '').lower(); result=(r['result'] or '').upper(); target=r['target'] or ''
-        if result!='SUCCESS' or op not in ('share-copy','revoke','revoke-copy'): continue
+        if op not in ('share-copy','revoke','revoke-copy'): continue
         # Do not upload URLs, credentials or arbitrary details.
         if not target or '://' in target or '?' in target or 'sig=' in target.lower(): continue
         expiry=re.search(r'\bexpiry=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)',r['details'] or '')
@@ -73,7 +73,7 @@ for i in range(0,len(records),100):
 (p/'count').write_text(str(len(records)))
 PY
   count=$(cat "$TMP/count")
-  [[ "$count" != 0 ]] || { echo 'No new successful share/revoke events to upload.'; return 0; }
+  [[ "$count" != 0 ]] || { echo 'No new share/revoke audit events to upload.'; return 0; }
   ws=$(workspace_id); dcr=$(rule_id "$ws")
   endpoint=$(az rest --method get --url "https://management.azure.com${dcr}?api-version=${API}" --query properties.endpoints.logsIngestion -o tsv | tr -d '\r')
   immutable=$(az rest --method get --url "https://management.azure.com${dcr}?api-version=${API}" --query properties.immutableId -o tsv | tr -d '\r')
@@ -87,15 +87,27 @@ PY
 }
 report() {
   # Names are fetched privately at runtime, never committed to Git.
-  if ! az ad user list --query '[].{id:id,name:displayName,upn:userPrincipalName,mail:mail}' -o json > "$TMP/users.json"; then printf '[]' > "$TMP/users.json"; echo 'Directory lookup unavailable; using native identifiers.' >&2; fi
+  if ! az ad user list --query '[].{id:id,name:displayName,upn:userPrincipalName,mail:mail,otherMails:otherMails}' -o json > "$TMP/users.json"; then printf '[]' > "$TMP/users.json"; echo 'Directory lookup unavailable; using native identifiers.' >&2; fi
   python - "$TMP/users.json" <<'PY'
-import json,sys,pathlib
-users=json.load(open(sys.argv[1],encoding='utf-8-sig')); names={}; emails={}
+import json,sys,pathlib,re
+users=json.load(open(sys.argv[1],encoding='utf-8-sig')); names={}; emails={}; ambiguous=set()
 for u in users:
-    for key in (u.get('id'),u.get('upn'),u.get('mail')):
+    upn=u.get('upn') or ''
+    # B2B guest UPNs encode the external address; only use a derived alias
+    # when no explicit mail is available. Ambiguous aliases are discarded.
+    guest=re.match(r'^(.*)_([^_]+)#ext#@',upn,re.I)
+    alias=(guest.group(1)+'@'+guest.group(2)) if guest else ''
+    preferred=u.get('mail') or alias or upn
+    for key in [u.get('id'),upn,u.get('mail'),*(u.get('otherMails') or []),alias]:
         if key:
-            names[key.lower()]=u.get('name') or key
-            emails[key.lower()]=u.get('mail') or u.get('upn') or ''
+            k=key.lower()
+            name=u.get('name') or key
+            if k in names and (names[k]!=name or emails[k]!=preferred):
+                ambiguous.add(k)
+            names[k]=name
+            emails[k]=preferred
+for k in ambiguous:
+    names.pop(k,None); emails.pop(k,None)
 q=pathlib.Path('queries/storage-audit.kql').read_text()
 print(q.replace('__NAMES__',json.dumps(names,ensure_ascii=True)).replace('__EMAILS__',json.dumps(emails,ensure_ascii=True)))
 PY
