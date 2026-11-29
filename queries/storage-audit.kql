@@ -1,26 +1,71 @@
-// Generate a private, runnable version with: bash scripts/audit-monitor.sh report
+// LedgerPoint master audit. Generate private runnable KQL with audit-monitor.sh report.
+// All native Blob operations are retained. Time range is controlled by the workspace UI.
+// This custom table is assumed to contain events only for the LedgerPoint account.
 let Names = dynamic(__NAMES__);
 let Emails = dynamic(__EMAILS__);
+let Account = "lpg21795439984";
+let WAT = (d:datetime) { iff(isnull(d), "", strcat(format_datetime(d + 1h, 'yyyy-MM-dd HH:mm:ss.fff'), " +01:00")) };
+let SafePath = (u:string) { url_decode(tostring(parse_url(u).Path)) };
+let OriginalHint = (d:string) { extract(@"^auditor-\d{8}T\d{6}Z-\d+-(.+)$", 1, d) };
 let Native = StorageBlobLogs
-| where AccountName == "lpg21795439984"
-| extend Path = tostring(parse_url(Uri).Path), Auth = tostring(AuthenticationType)
-| extend Parts = split(Path, "/"), ID = tolower(tostring(RequesterObjectId)), UPN = tostring(column_ifexists("RequesterUpn", ""))
-| extend Container = tostring(Parts[1]), Document = url_decode(strcat_array(array_slice(Parts,2,-1),"/"))
-| extend Employee = coalesce(tostring(Names[ID]), UPN, iff(isempty(ID), "Unverified identity", ID)), Email = coalesce(tostring(Emails[ID]), UPN, "Not verified")
-| extend Activity = case(OperationName in~ ("PutBlob","PutBlockList","AppendBlock","PutPage"), "Upload / Update", OperationName in~ ("DeleteBlob","DeleteBlobVersion"), "Delete document", OperationName =~ "GetBlob", "View / Download request", OperationName =~ "ListBlobs", "List documents", OperationName in~ ("CopyBlob","CopyBlobFromUrl","PutBlobFromUrl"), "Copy document", OperationName =~ "GetUserDelegationKey", "Request sharing key", OperationName)
-| extend Result = case(toint(StatusCode) between (200 .. 299), "SUCCESS", toint(StatusCode)==304,"NOT MODIFIED", toint(StatusCode) in (401,403),"ACCESS DENIED", "CHECK STATUS")
-| project Time_WAT=TimeGenerated+1h, Employee, Email, Activity, Document, Container, Result, OperationName, Authentication=Auth, CallerIpAddress, StatusCode=tostring(StatusCode), Expiry_WAT=datetime(null), Revoked_WAT=datetime(null), ShareState="", ObservedMinutes=real(null), Source="Azure storage";
-let Events = LedgerPointShareAudit_CL
-| summarize arg_max(TimeGenerated, *) by EventId;
-let Revocations = Events | where Operation == "revoke" | summarize RevokedAt=min(EventTime) by Target;
-let Shares = Events | where Operation == "share-copy"
-| join kind=leftouter Revocations on Target
-| extend ShareState=case(isnotnull(RevokedAt) and (isnull(Expiry) or RevokedAt < Expiry), "Revoked (copy deleted)", isnotnull(Expiry) and now() >= Expiry,"Expired (scheduled)", isnotnull(Expiry),"Within scheduled validity", "Expiry unknown")
-| extend EndAt=case(isnotnull(RevokedAt) and (isnull(Expiry) or RevokedAt < Expiry),RevokedAt,isnotnull(Expiry) and Expiry < now(),Expiry,now())
-| extend ObservedMinutes=iff(isnotnull(Expiry) or isnotnull(RevokedAt), round(toreal(datetime_diff('second', EndAt, EventTime))/60.0,2), real(null))
-| extend Key=tolower(Actor)
-| project Time_WAT=EventTime+1h, Employee=coalesce(tostring(Names[Key]),Actor,"Unverified identity"), Email=coalesce(tostring(Emails[Key]),Actor), Activity="SAS generated (script log)", Document=Target, Container="temporary-shares", Result, OperationName=Operation, Authentication="Application audit", CallerIpAddress="", StatusCode="", Expiry_WAT=Expiry+1h, Revoked_WAT=RevokedAt+1h, ShareState, ObservedMinutes, Source="LedgerPoint local audit";
-let Revoked = Events | where Operation == "revoke" | extend Key=tolower(Actor)
-| project Time_WAT=EventTime+1h, Employee=coalesce(tostring(Names[Key]),Actor,"Unverified identity"), Email=coalesce(tostring(Emails[Key]),Actor), Activity="Sharing copy revoked (script log)", Document=Target, Container="temporary-shares", Result, OperationName=Operation, Authentication="Application audit", CallerIpAddress="", StatusCode="", Expiry_WAT=datetime(null), Revoked_WAT=EventTime+1h, ShareState="Copy deletion reported", ObservedMinutes=real(null), Source="LedgerPoint local audit";
-union Native, Shares, Revoked
-| order by Time_WAT desc
+| where AccountName =~ Account
+| extend Parsed = parse_url(Uri), Authentication=tostring(AuthenticationType), ReportedObjectId=tolower(tostring(RequesterObjectId)), ReportedUPN=tostring(RequesterUpn)
+| extend Parts=split(tostring(Parsed.Path), "/"), IsSAS=Authentication contains "sas"
+| extend Container=tostring(Parts[1]), Document=url_decode(strcat_array(array_slice(Parts,2,-1),"/")), HttpCode=toint(StatusCode)
+| extend ReportedIdentity=coalesce(tostring(Names[ReportedObjectId]),tostring(Names[tolower(ReportedUPN)]),ReportedUPN,ReportedObjectId), ReportedEmail=coalesce(tostring(Emails[ReportedObjectId]),tostring(Emails[tolower(ReportedUPN)]),ReportedUPN)
+| extend Employee=case(IsSAS,"Unverified SAS accessor",Authentication =~ "OAuth",coalesce(ReportedIdentity,"Unverified OAuth identity"),"Unverified / system identity"), Email=iff(not(IsSAS) and Authentication =~ "OAuth",coalesce(ReportedEmail,"Not verified"),"Not verified")
+| extend IdentityBasis=case(IsSAS,"SAS: reported identity may be signer, not accessor",Authentication =~ "OAuth","Azure OAuth identity", "No verified individual identity")
+| extend Result=case(HttpCode between (200 .. 299),"SUCCESS",HttpCode==304,"NOT MODIFIED",HttpCode in (401,403),"ACCESS DENIED",HttpCode==404,"NOT FOUND",HttpCode>=400,"FAILED","CHECK STATUS")
+| extend IsCopyDeletion=Container == "temporary-shares" and isnotempty(Document) and OperationName =~ "DeleteBlob" and Result == "SUCCESS" and isempty(tostring(Parsed["Query Parameters"]["snapshot"])) and isempty(tostring(Parsed["Query Parameters"]["versionid"]))
+| extend Activity=case(IsCopyDeletion,"Sharing copy deleted",OperationName in~ ("PutBlob","PutBlockList","AppendBlock","PutPage","PutBlobFromUrl"),"Upload / Update",OperationName =~ "PutBlock","Upload block (staged)",OperationName in~ ("DeleteBlob","DeleteBlobVersion"),"Delete document",OperationName =~ "GetBlob" and IsSAS,"SAS view / download request",OperationName =~ "GetBlob","View / Download request",OperationName =~ "ListBlobs","List documents",OperationName in~ ("CopyBlob","CopyBlobFromUrl"),"Copy document",OperationName =~ "CopyBlobSource","Copy source",OperationName =~ "CopyBlobDestination","Copy destination",OperationName =~ "GetUserDelegationKey","Request sharing key",OperationName =~ "CreateContainer","Create container",OperationName =~ "DeleteContainer","Delete container",OperationName =~ "ListContainers","List containers",OperationName =~ "SetContainerACL","Change container access settings",OperationName =~ "SetBlobMetadata","Update document metadata",OperationName =~ "SetBlobTags","Update document tags",OperationName =~ "SetContainerMetadata","Update container metadata",OperationName)
+| project EventUTC=TimeGenerated, StorageAccount=AccountName, Container, Document, Employee, Email, IdentityBasis, ReportedIdentity, ReportedEmail, ReportedObjectId, ReportedUPN, Activity, OperationName, Authentication, CallerIpAddress, Result, StatusCode=tostring(StatusCode), StatusText, Category, SourcePath=SafePath(SourceUri), DestinationPath=SafePath(DestinationUri), SASHash=iff(IsSAS,AuthenticationHash,""), SasExpiryStatus, ClientRequestId, CorrelationId, RequesterAppId, Protocol, TlsVersion, DurationMs, RequestBodySize, ResponseBodySize, IsCopyDeletion, Source="Azure storage", EventId="";
+let Events = materialize(LedgerPointShareAudit_CL
+| where isnotempty(EventId)
+| summarize arg_max(TimeGenerated, *) by EventId
+| extend Operation=tolower(Operation), Result=toupper(Result), Key=tolower(Actor)
+| extend Employee=coalesce(tostring(Names[Key]),Actor,"Unverified identity"), Email=coalesce(tostring(Emails[Key]), iff(Actor contains "@",Actor,""),"Not verified"));
+let Registered = Events
+| where Operation == "share-copy" and Result == "SUCCESS" and isnotempty(Target)
+| summarize Registrations=count(), arg_min(EventTime, Expiry, Employee, Email) by ShareKey=Target
+| project ShareKey, Registrations, GeneratedUTC=EventTime, ExpiryUTC=Expiry, IssuedBy=Employee, IssuerEmail=Email;
+// Only uniquely registered copies are correlated; do not silently pair multiple SAS generations.
+let UniqueShares = Registered | where Registrations == 1;
+let NativeDeletes = Native | where IsCopyDeletion | project ShareKey=Document, DeletedUTC=EventUTC, DeletedBy=Employee, DeletedEmail=Email;
+let ScriptRevokes = Events | where Operation in ("revoke","revoke-copy") and Result == "SUCCESS" | project ShareKey=Target, RevokeUTC=EventTime, RevokeBy=Employee, RevokeEmail=Email;
+let CorrelatedDeletes = UniqueShares
+| join kind=inner NativeDeletes on ShareKey
+| where DeletedUTC >= GeneratedUTC
+| summarize arg_min(DeletedUTC, DeletedBy, DeletedEmail) by ShareKey;
+let CorrelatedRevokes = UniqueShares
+| join kind=inner ScriptRevokes on ShareKey
+| where RevokeUTC >= GeneratedUTC
+| summarize arg_min(RevokeUTC, RevokeBy, RevokeEmail) by ShareKey;
+let Lifecycle = UniqueShares
+| join kind=leftouter CorrelatedDeletes on ShareKey
+| join kind=leftouter CorrelatedRevokes on ShareKey
+| extend RemovedUTC=case(isnull(DeletedUTC),RevokeUTC,isnull(RevokeUTC),DeletedUTC,DeletedUTC <= RevokeUTC,DeletedUTC,RevokeUTC)
+| extend RemovedBy=case(isnull(RemovedUTC),"",isnotnull(DeletedUTC) and DeletedUTC == RemovedUTC,DeletedBy,RevokeBy), RemovalEvidence=case(isnull(RemovedUTC),"",isnotnull(DeletedUTC) and DeletedUTC == RemovedUTC,"Azure successful deletion request","LedgerPoint reported revocation")
+| extend EffectiveRevokedUTC=iff(isnotnull(RemovedUTC) and ((isnotnull(ExpiryUTC) and RemovedUTC < ExpiryUTC) or (isnull(ExpiryUTC) and isnotnull(RevokeUTC))),RemovedUTC,datetime(null))
+| extend ShareState=case(isnotnull(EffectiveRevokedUTC) and isnull(ExpiryUTC),"Revocation reported; expiry unknown",isnotnull(EffectiveRevokedUTC),"Early removal recorded",isnotnull(RemovedUTC) and isnotnull(ExpiryUTC) and RemovedUTC >= ExpiryUTC,"Expired; copy removal recorded",isnotnull(RemovedUTC),"Copy removed; expiry unknown",isnotnull(ExpiryUTC) and now() >= ExpiryUTC,"Expired (scheduled)",isnotnull(ExpiryUTC),"Within scheduled validity","Expiry unknown")
+| extend EndUTC=case(isnotnull(RemovedUTC) and (isnull(ExpiryUTC) or RemovedUTC < ExpiryUTC),RemovedUTC,isnotnull(ExpiryUTC) and ExpiryUTC < now(),ExpiryUTC,now())
+| extend ObservedMinutes=iff(isnotnull(ExpiryUTC) or isnotnull(RemovedUTC),round(max_of(0.0,toreal(datetime_diff('second',EndUTC,GeneratedUTC))/60.0),2),real(null)), ScheduledMinutesFromAudit=iff(isnotnull(ExpiryUTC),round(toreal(datetime_diff('second',ExpiryUTC,GeneratedUTC))/60.0,2),real(null))
+| project ShareKey, GeneratedUTC, ExpiryUTC, IssuedBy, IssuerEmail, DeletedUTC, DeletedBy, DeletedEmail, RevokeUTC, RevokeBy, RevokeEmail, EffectiveRevokedUTC, RemovedBy, RemovalEvidence, ShareState, ObservedMinutes, ScheduledMinutesFromAudit;
+let RelatedOriginals = Registered
+| extend OriginalKey=OriginalHint(ShareKey)
+| where isnotempty(OriginalKey)
+| summarize RelatedShareCount=sum(Registrations), arg_max(GeneratedUTC, ShareKey) by OriginalKey
+| project OriginalKey, RelatedShareCount, LatestRelatedShareUTC=GeneratedUTC, LatestRelatedCopy=ShareKey;
+let App = Events
+| extend Activity=case(Operation == "share-copy" and Result == "SUCCESS","SAS generated (script log)",Operation == "share-copy","Sharing attempt (script log)",Operation in ("revoke","revoke-copy") and Result == "SUCCESS","Sharing copy revoked (script log)",Operation in ("revoke","revoke-copy"),"Revocation attempt (script log)",Operation)
+| project EventUTC=EventTime, StorageAccount=Account, Container="temporary-shares", Document=Target, Employee, Email, IdentityBasis="Application-reported identity", ReportedIdentity=Actor, ReportedEmail=Email, ReportedObjectId="", ReportedUPN="", Activity, OperationName=Operation, Authentication="Application audit", CallerIpAddress="", Result, StatusCode="", StatusText="", Category="Application lifecycle", SourcePath="", DestinationPath="", SASHash="", SasExpiryStatus="", ClientRequestId="", CorrelationId="", RequesterAppId="", Protocol="", TlsVersion="", DurationMs=real(null), RequestBodySize=long(null), ResponseBodySize=long(null), IsCopyDeletion=false, Source="LedgerPoint local audit", EventId, OwnExpiryUTC=Expiry;
+union Native, App
+| extend JoinShare=iff(Container == "temporary-shares" and isnotempty(Document),Document,""), JoinOriginal=iff(Container == "originals" and isnotempty(Document),Document,"")
+| join kind=leftouter (Lifecycle | project-rename JoinShare=ShareKey) on JoinShare
+| join kind=leftouter (Registered | project JoinShare=ShareKey, Registrations) on JoinShare
+| join kind=leftouter (RelatedOriginals | project-rename JoinOriginal=OriginalKey) on JoinOriginal
+| extend IsAppRevoke=Source == "LedgerPoint local audit" and OperationName in ("revoke","revoke-copy") and Result == "SUCCESS"
+| extend ShareState=case(Registrations > 1,"Multiple registered generations; correlation ambiguous",isnotempty(ShareState),ShareState,IsCopyDeletion,"Copy deletion recorded; SAS expiry unknown",IsAppRevoke,"Revocation reported; generation or expiry unknown",Authentication contains "sas","SAS request; lifecycle not registered","")
+| extend CopyDeletedUTC=iff(IsCopyDeletion,EventUTC,DeletedUTC), OriginalDocumentHint=iff(Container == "temporary-shares",OriginalHint(Document),""), ExpiryUTC=coalesce(ExpiryUTC, iff(Source == "LedgerPoint local audit" and OperationName == "share-copy" and Result == "SUCCESS",OwnExpiryUTC,datetime(null)))
+| extend EffectiveRevokedUTC=iff(IsAppRevoke and isnull(Registrations),EventUTC,EffectiveRevokedUTC), RevokeUTC=iff(IsAppRevoke,EventUTC,RevokeUTC), RevokeBy=iff(IsAppRevoke,Employee,RevokeBy), RevokeEmail=iff(IsAppRevoke,Email,RevokeEmail)
+| order by EventUTC desc
+| project Time_WAT=WAT(EventUTC), Employee, Email, Activity, Document, Container, Result, OperationName, Authentication, CallerIpAddress, StatusCode, StatusText, Expiry_WAT=WAT(ExpiryUTC), Revoked_WAT=WAT(EffectiveRevokedUTC), CopyDeleted_WAT=WAT(CopyDeletedUTC), ShareState, ObservedMinutes, Source, Time_UTC=EventUTC, StorageAccount, IdentityBasis, ReportedIdentity, ReportedEmail, ReportedObjectId, ReportedUPN, IssuedBy, IssuerEmail, Generated_WAT=WAT(GeneratedUTC), ScheduledMinutesFromAudit, RevokeRecorded_WAT=WAT(RevokeUTC), RevokeBy, RevokeEmail, CopyDeletedBy=iff(IsCopyDeletion,Employee,DeletedBy), CopyDeletedEmail=iff(IsCopyDeletion,Email,DeletedEmail), RemovedBy, RemovalEvidence, OriginalDocumentHint, RelatedShareCount, LatestRelatedShare_WAT=WAT(LatestRelatedShareUTC), LatestRelatedCopy, Registrations, SourcePath, DestinationPath, Category, SASHash, SasExpiryStatus, ClientRequestId, CorrelationId, RequesterAppId, Protocol, TlsVersion, DurationMs, RequestBodySize, ResponseBodySize, EventId
