@@ -5,43 +5,15 @@ set -euo pipefail
 
 # ==========================================
 # LEDGERPOINT AZURE DEPLOYMENT SCRIPT
-# TECHCRUSH GROUP 2 CAPSTONE
+# TECHCRUSH GROUP 2 CAPSTONE PROJECT
 # ==========================================
 
 RESOURCE_GROUP="${RESOURCE_GROUP:-rg-ledgerpoint-capstone}"
 LOCATION="${LOCATION:-eastus}"
-
-
-# ==========================================
-# 1. VALIDATE CONFIGURATION
-# ==========================================
-
-if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
-    echo "ERROR: STORAGE_ACCOUNT is not configured." >&2
-    exit 1
-fi
-
-if [[ ! "$STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]]; then
-    echo "ERROR: Invalid Azure storage account name." >&2
-    exit 1
-fi
-
-if ! command -v az >/dev/null 2>&1; then
-    echo "ERROR: Azure CLI is not installed." >&2
-    exit 1
-fi
-
-if ! az account show --output none >/dev/null 2>&1; then
-    echo "ERROR: Sign in using az login." >&2
-    exit 1
-fi
-
-echo "Azure authentication verified."
-echo "Active subscription: $(az account show --query name -o tsv)"
-
+STORAGE_ACCOUNT="${LEDGERPOINTSTORAGE_ACCOUNT:-}"
 
 # ==========================================
-# 2. CREATE OR REUSE RESOURCE GROUP
+# 1. CREATE OR REUSE RESOURCE GROUP
 # ==========================================
 
 group_exists=$(az group exists \
@@ -61,7 +33,7 @@ fi
 
 
 # ==========================================
-# 3. CREATE OR REUSE STORAGE ACCOUNT
+# 2. CREATE OR REUSE STORAGE ACCOUNT
 # ==========================================
 
 existing_account=$(az storage account list \
@@ -88,7 +60,37 @@ else
         --public-network-access Enabled \
         --output none
 fi
+# ==========================================
+# 3. VARIABLE CHECKS
+# ==========================================
+RESOURCE_GROUP=rg-ledgerpoint-capstone
+LOCATION=eastus
+STORAGE_ACCOUNT="${LEDGERPOINTSTORAGE_ACCOUNT:-}"
+STORAGE_ACCOUNT="${LEDGERPOINTSTORAGE_ACCOUNT:-}"
+STORAGE_ACCOUNT="${LEDGERPOINTSTORAGE_ACCOUNT:-}"
 
+if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
+    echo "ERROR: STORAGE_ACCOUNT is not configured." >&2
+    exit 1
+fi
+
+if [[ ! "$STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]]; then
+    echo "ERROR: Invalid Azure storage account name." >&2
+    exit 1
+fi
+
+if ! command -v az >/dev/null 2>&1; then
+    echo "ERROR: Azure CLI is not installed." >&2
+    exit 1
+fi
+
+if ! az account show --output none >/dev/null 2>&1; then
+    echo "ERROR: Sign in using az login." >&2
+    exit 1
+fi
+
+echo "Azure authentication verified."
+echo "Active subscription: $(az account show --query name -o tsv)"
 
 # ==========================================
 # 4. VERIFY STORAGE SECURITY
@@ -183,6 +185,29 @@ az storage container list \
     --auth-mode login \
     --query "[].{Name:name,PublicAccess:properties.publicAccess}" \
     --output table
+
+  # ==========================================
+# 7. AUDIT LOGGING SETUP
+# ==========================================
+command -v python >/dev/null 2>&1 || 
+{ echo "ERROR: Python 3 is required and 'python' must be on PATH." >&2; exit 1; }
+
+az provider register --namespace Microsoft.Insights
+az provider register --namespace Microsoft.OperationalInsights
+
+LOG_ANALYTICS_WORKSPACE="${LOG_ANALYTICS_WORKSPACE:-law-ledgerpoint-capstone}"
+
+echo "Ensuring Log Analytics workspace exists..."
+if ! az monitor log-analytics workspace show \
+      -g "$RESOURCE_GROUP" -n "$LOG_ANALYTICS_WORKSPACE" --output none 2>/dev/null; then
+    az monitor log-analytics workspace create \
+      -g "$RESOURCE_GROUP" -n "$LOG_ANALYTICS_WORKSPACE" -l "$LOCATION" --output none
+fi
+
+echo "Configuring audit log ingestion..."
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export RESOURCE_GROUP LOG_ANALYTICS_WORKSPACE
+(cd "$REPO_ROOT" && bash scripts/audit-monitor.sh setup)
 
 echo "========================================"
 echo "SUCCESS: LedgerPoint infrastructure verified."
