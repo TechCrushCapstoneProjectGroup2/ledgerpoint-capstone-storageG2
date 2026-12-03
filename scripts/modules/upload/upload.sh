@@ -25,7 +25,7 @@ upload_blob() {
         --file "$file_path" \
         --auth-mode login \
         --overwrite false \
-        --output none
+        --output none || return 1
 
     echo "SUCCESS: Document uploaded."
     echo "Container: originals"

@@ -8,7 +8,7 @@ download_blob() {
 
     destination="downloads/$blob_name"
 
-    mkdir -p downloads
+    mkdir -p downloads || return 1
 
     if [[ -e "$destination" || -L "$destination" ]]; then
         echo "ERROR: Destination already exists: $destination" >&2
@@ -24,7 +24,7 @@ download_blob() {
         --file "$destination" \
         --auth-mode login \
         --overwrite false \
-        --output none
+        --output none || return 1
 
     echo "SUCCESS: Document downloaded."
     echo "Saved to: $destination"

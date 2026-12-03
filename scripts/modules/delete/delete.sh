@@ -18,7 +18,7 @@ delete_blob() {
         --name "$blob_name" \
         --auth-mode login \
         --query exists \
-        --output tsv)
+        --output tsv | tr -d '\r') || return 1
 
     if [[ "$exists" != "true" ]]; then
         echo "ERROR: Document not found: $blob_name" >&2
@@ -32,7 +32,7 @@ delete_blob() {
         --container-name originals \
         --name "$blob_name" \
         --auth-mode login \
-        --output none
+        --output none || return 1
 
     echo "SUCCESS: Document deleted."
     echo "Container: originals"

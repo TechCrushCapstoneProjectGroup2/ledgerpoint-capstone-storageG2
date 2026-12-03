@@ -8,7 +8,7 @@ umask 077
 # TECHCRUSH Group 2 Capstone Project
 
 AUDIT_FILE="logs/ledgerpoint-audit.tsv"
-
+CONFIG_FILE="$(dirname "${BASH_SOURCE[0]}")/../config/ledgerpoint.env"
 
 # ==========================================
 # 1. HELP MENU
@@ -115,7 +115,35 @@ validate_blob_name() {
         return 1
     fi
 }
+load_configuration() {
 
+    if [[ -f "$CONFIG_FILE" ]]; then
+        source "$CONFIG_FILE"
+    fi
+
+    if [[ -z "${SUBSCRIPTION_ID:-}" ]]; then
+        read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
+    fi
+
+    if [[ -z "${RESOURCE_GROUP:-}" ]]; then
+        read -rp "Enter resource group name: " RESOURCE_GROUP
+    fi
+
+    if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
+        read -rp "Enter storage account name: " STORAGE_ACCOUNT
+    fi
+
+    export SUBSCRIPTION_ID RESOURCE_GROUP STORAGE_ACCOUNT
+
+    az account set --subscription "$SUBSCRIPTION_ID"
+}
+# Load configuration for storage operations
+
+case "${1:-help}" in
+    list|upload|download|delete|share|revoke)
+        load_configuration
+        ;;
+esac
 
 # ==========================================
 # 4. LIST BLOBS
