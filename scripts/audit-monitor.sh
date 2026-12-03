@@ -179,6 +179,8 @@ for u in users:
 for k in ambiguous:
     names.pop(k,None); emails.pop(k,None)
 q=pathlib.Path('queries/storage-audit.kql').read_text()
+import os
+q = q.replace('__STORAGE_ACCOUNT__', os.environ['STORAGE_ACCOUNT'])
 print(q.replace('__NAMES__',json.dumps(names,ensure_ascii=True)).replace('__EMAILS__',json.dumps(emails,ensure_ascii=True)))
 PY
 }
