@@ -1,193 +1,101 @@
-
 #!/usr/bin/env bash
 
 set -euo pipefail
 
-# ==========================================
-# LEDGERPOINT AZURE DEPLOYMENT SCRIPT
+# LEDGERPOINT AZURE DEPLOYMENT
 # TECHCRUSH GROUP 2 CAPSTONE
-# ==========================================
 
-RESOURCE_GROUP="${RESOURCE_GROUP:-rg-ledgerpoint-capstone}"
-LOCATION="${LOCATION:-eastus}"
+# 1. Configuration
 
+read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
+read -rp "Enter resource group name: " RESOURCE_GROUP
+read -rp "Enter storage account name: " STORAGE_ACCOUNT
 
-# ==========================================
-# 1. VALIDATE CONFIGURATION
-# ==========================================
+LOCATION="eastus"
 
-if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
-    echo "ERROR: STORAGE_ACCOUNT is not configured." >&2
-    exit 1
-fi
-
+# Validate storage account name
 if [[ ! "$STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]]; then
-    echo "ERROR: Invalid Azure storage account name." >&2
+    echo "ERROR: Invalid storage account name."
     exit 1
 fi
 
-if ! command -v az >/dev/null 2>&1; then
-    echo "ERROR: Azure CLI is not installed." >&2
-    exit 1
-fi
+# 2. Select Azure subscription
 
-if ! az account show --output none >/dev/null 2>&1; then
-    echo "ERROR: Sign in using az login." >&2
-    exit 1
-fi
+az account set --subscription "$SUBSCRIPTION_ID"
 
-echo "Azure authentication verified."
-echo "Active subscription: $(az account show --query name -o tsv)"
+# 3. Create resource group
 
-
-# ==========================================
-# 2. CREATE OR REUSE RESOURCE GROUP
-# ==========================================
-
-group_exists=$(az group exists \
+az group create \
     --name "$RESOURCE_GROUP" \
-    --output tsv)
+    --location "$LOCATION" \
+    --output none
 
-if [[ "${group_exists,,}" == "true" ]]; then
-    echo "Resource group already exists."
-else
-    echo "Creating resource group..."
+# 4. Create secure storage account
 
-    az group create \
-        --name "$RESOURCE_GROUP" \
-        --location "$LOCATION" \
-        --output none
-fi
-
-
-# ==========================================
-# 3. CREATE OR REUSE STORAGE ACCOUNT
-# ==========================================
-
-existing_account=$(az storage account list \
+az storage account create \
+    --name "$STORAGE_ACCOUNT" \
     --resource-group "$RESOURCE_GROUP" \
-    --query "[?name=='${STORAGE_ACCOUNT}'].name | [0]" \
-    --output tsv)
+    --location "$LOCATION" \
+    --sku Standard_LRS \
+    --kind StorageV2 \
+    --access-tier Hot \
+    --allow-blob-public-access false \
+    --allow-shared-key-access false \
+    --https-only true \
+    --min-tls-version TLS1_2 \
+    --public-network-access Enabled \
+    --output none
 
-if [[ "$existing_account" == "$STORAGE_ACCOUNT" ]]; then
-    echo "Storage account already exists."
-else
-    echo "Creating secure storage account..."
-
-    az storage account create \
-        --name "$STORAGE_ACCOUNT" \
-        --resource-group "$RESOURCE_GROUP" \
-        --location "$LOCATION" \
-        --sku Standard_LRS \
-        --kind StorageV2 \
-        --access-tier Hot \
-        --allow-blob-public-access false \
-        --allow-shared-key-access false \
-        --https-only true \
-        --min-tls-version TLS1_2 \
-        --public-network-access Enabled \
-        --output none
-fi
-
-
-# ==========================================
-# 4. VERIFY STORAGE SECURITY
-# ==========================================
-
-check_setting() {
-    local field="$1"
-    local expected="$2"
-    local actual
-
-    actual=$(az storage account show \
-        --name "$STORAGE_ACCOUNT" \
-        --resource-group "$RESOURCE_GROUP" \
-        --query "$field" \
-        --output tsv)
-
-    if [[ "${actual,,}" != "${expected,,}" ]]; then
-        echo "ERROR: Security check failed: $field" >&2
-        echo "Expected: $expected" >&2
-        echo "Actual: $actual" >&2
-        return 1
-    fi
-
-    echo "PASS: $field = $expected"
-}
-
-echo "Verifying security configuration..."
-
-check_setting allowBlobPublicAccess false
-check_setting allowSharedKeyAccess false
-check_setting enableHttpsTrafficOnly true
-check_setting minimumTlsVersion TLS1_2
-
-# Configure storage-account SAS expiration policy.
-echo "Configuring SAS expiration policy..."
+# 5. Configure SAS expiration policy
 
 az storage account update \
-    --resource-group "$RESOURCE_GROUP" \
     --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
     --sas-exp "0.01:00:00" \
     --sas-exp-action Block \
     --output none
 
-# Verify SAS expiration policy.
-check_setting sasPolicy.sasExpirationPeriod "0.01:00:00"
-check_setting sasPolicy.expirationAction Block
-
-
-
-# ==========================================
-# 5. ENSURE PRIVATE CONTAINERS EXIST
-# ==========================================
+# 6. Create private containers
 
 for container in originals temporary-shares
 do
-    echo "Checking container: $container"
-
-    az storage container create \
+    az storage container-rm create \
         --name "$container" \
-        --account-name "$STORAGE_ACCOUNT" \
-        --auth-mode login \
+        --storage-account "$STORAGE_ACCOUNT" \
+        --resource-group "$RESOURCE_GROUP" \
         --public-access off \
         --output none
-
-    access=$(az storage container show \
-        --name "$container" \
-        --account-name "$STORAGE_ACCOUNT" \
-        --auth-mode login \
-        --query properties.publicAccess \
-        --output tsv)
-
-    case "${access,,}" in
-        ""|none|null)
-            echo "PASS: $container is private."
-            ;;
-        *)
-            echo "ERROR: Container $container has public access." >&2
-            exit 1
-            ;;
-    esac
 done
 
+# 7. Display storage security settings
 
-# ==========================================
-# 6. VERIFY DEPLOYMENT
-# ==========================================
+az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
+    --query "{Name:name,PublicBlobAccess:allowBlobPublicAccess,SharedKeyAccess:allowSharedKeyAccess,HTTPS:enableHttpsTrafficOnly,TLS:minimumTlsVersion,SASPolicy:sasPolicy}" \
+    --output json
 
-echo "Listing LedgerPoint containers..."
+# 8. List created containers
 
-az storage container list \
-    --account-name "$STORAGE_ACCOUNT" \
-    --auth-mode login \
-    --query "[].{Name:name,PublicAccess:properties.publicAccess}" \
+az storage container-rm list \
+    --storage-account "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
     --output table
 
-echo "========================================"
-echo "SUCCESS: LedgerPoint infrastructure verified."
+echo "LedgerPoint infrastructure deployment completed."
 echo "Resource Group: $RESOURCE_GROUP"
 echo "Storage Account: $STORAGE_ACCOUNT"
-echo "========================================"
 
+# Save deployment configuration
 
+CONFIG_FILE="$(dirname "${BASH_SOURCE[0]}")/../config/ledgerpoint.env"
+
+mkdir -p "$(dirname "$CONFIG_FILE")"
+
+printf 'SUBSCRIPTION_ID=%q\nRESOURCE_GROUP=%q\nSTORAGE_ACCOUNT=%q\nLOCATION=%q\n' \
+    "$SUBSCRIPTION_ID" \
+    "$RESOURCE_GROUP" \
+    "$STORAGE_ACCOUNT" \
+    "$LOCATION" > "$CONFIG_FILE"
+
+echo "Deployment configuration saved."

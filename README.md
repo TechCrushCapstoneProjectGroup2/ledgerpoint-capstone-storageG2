@@ -1,63 +1,84 @@
+
 # LedgerPoint — Secure Cloud File Storage System
 
 **TECHCRUSH Group 2 | DevOps & Cloud Engineering Capstone**
+
+---
 
 ## 1. Project Overview
 
 LedgerPoint is a fictional accounting firm that manages confidential client financial documents.
 
-This project implements a secure cloud-based storage and external auditor-sharing solution using Microsoft Azure and modular Bash automation.
+This project implements a secure cloud-based document storage and external auditor-sharing solution using Microsoft Azure and modular Bash automation.
 
-Authorized staff can upload, list, download, and delete documents. They can also create temporary, read-only sharing links for external auditors without requiring those auditors to have Azure accounts.
+Authorized staff can upload, list, download, delete and securely share documents with external auditors. Auditors receive temporary, read-only access without requiring an Azure account.
 
-The project includes access revocation, expired-share cleanup automation, audit logging, infrastructure deployment automation, and security tests.
+The project provides:
 
-The application separates its six major operational functions into dedicated modules while maintaining a unified command-line interface. This architecture promotes maintainability, separation of concerns, and effective team collaboration.
+- Automated Azure infrastructure deployment.
+- Secure document storage and management.
+- Temporary external auditor access.
+- Individual access revocation.
+- Expired-share cleanup.
+- Centralized audit logging.
+- Automated functionality and security testing.
+- Reusable deployment configuration.
 
-**All project test documents contain fictional data.**
+The application can be deployed independently by different users using their own Azure subscriptions without modifying the source code.
+
+All project test documents contain fictional data.
+
+---
 
 ## 2. Project Objectives
 
-- Protect financial documents against anonymous access.
+- Protect confidential financial documents against unauthorized access.
 - Authenticate staff through Microsoft Entra ID.
-- Manage Blob operations using Azure RBAC.
-- Generate time-limited, read-only auditor links.
-- Allow individual auditor shares to be revoked.
-- Preserve original documents during share revocation.
-- Record application and Azure-side storage activity.
-- Automate infrastructure verification and functional testing.
-- Implement a modular application architecture.
-- Improve code maintainability and team collaboration.
-- Preserve document integrity during upload and download operations.
+- Manage storage permissions using Azure RBAC.
+- Generate temporary, read-only auditor sharing links.
+- Revoke individual auditor shares without deleting original documents.
+- Enforce SAS expiration policies.
+- Monitor document access and storage activities.
+- Automate infrastructure provisioning.
+- Maintain a reusable and modular application.
+- Verify document integrity.
+- Automate functional and security regression testing.
+- Support collaboration through Git and GitHub.
+
+---
 
 ## 3. Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Microsoft Azure | Cloud platform |
-| Azure Blob Storage | Confidential document storage |
-| Microsoft Entra ID | Staff authentication |
-| Azure RBAC | Staff authorization |
+| Microsoft Azure | Cloud infrastructure |
+| Azure Blob Storage | Document storage |
+| Microsoft Entra ID | Identity and authentication |
+| Azure RBAC | Resource and data authorization |
 | User Delegation SAS | Temporary external access |
-| Azure Monitor | Cloud diagnostic logging |
-| Log Analytics | Audit investigation |
-| KQL | Querying and analysing Azure diagnostic logs |
-| Azure CLI | Azure operations |
-| Bash / Git Bash | Modular automation and command-line interface |
-| Git and GitHub | Version control and team collaboration |
+| Azure Monitor | Centralized monitoring |
+| Log Analytics Workspace | Audit log collection and investigation |
+| Data Collection Rules | Custom audit log ingestion |
+| Azure Monitor Logs Ingestion API | Application audit synchronization |
+| Azure CLI | Azure resource management |
+| Bash / Git Bash | Infrastructure and application automation |
+| Python 3 | Audit data processing |
+| KQL | Audit log analysis |
+| JSON | Structured configuration and data exchange |
+| Git and GitHub | Version control and collaboration |
 | Visual Studio Code | Development environment |
-| cURL | HTTP security verification |
+| cURL | HTTP access and security testing |
 | SHA-256 | Document integrity verification |
+
+---
 
 ## 4. System Architecture
 
-LedgerPoint implements a modular, cloud-integrated Bash CLI architecture.
+LedgerPoint uses a modular Bash application supported by Azure-managed cloud services.
 
-The main application, `scripts/ledgerpoint.sh`, acts as a unified command dispatcher that loads six dedicated operational modules using Bash sourcing.
+The main application, `ledgerpoint.sh`, acts as a command dispatcher that loads six dedicated operational modules.
 
-Shared configuration, validation, and application audit functions remain within the main application.
-
-Infrastructure deployment and expired-share cleanup are managed through separate supporting automation scripts.
+Shared configuration, validation and application audit functions are maintained within the main application.
 
 ### 4.1 Architecture Diagram
 
@@ -65,174 +86,234 @@ Infrastructure deployment and expired-share cleanup are managed through separate
                  Authorized LedgerPoint Staff
                               |
                               v
-                           Git Bash
+                         Git Bash / CLI
                               |
                               v
-                       ledgerpoint.sh
-                     Command Dispatcher
+                        ledgerpoint.sh
+                      Command Dispatcher
                               |
-          +-------------------+-------------------+
-          |                                       |
-          v                                       v
-   Operational Modules                     Shared Functions
-   -------------------                     ----------------
-   Upload                                  Configuration
-   Download                                Validation
-   List                                    Audit Logging
-   Delete                                         |
-   Share                                          v
-   Revoke                              Application Audit Log
-          |
-          v
-      Azure CLI
-          |
-          v
-   Microsoft Entra ID
-      + Azure RBAC
-          |
-          v
-   Azure Blob Storage -------> Azure Blob Diagnostics
-          |                              |
-    +-----+------+                       v
-    |            |              Log Analytics Workspace
-    v            v
- originals   temporary-shares
-    |            ^
-    |            |
-    v      Read-only HTTPS
- Protected User Delegation SAS
- Master          |
- Files           |
-                 |
-          External Auditor
+             +----------------+----------------+
+             |                                 |
+             v                                 v
+      Operational Modules               Shared Configuration
+      -------------------               --------------------
+      Upload                            Validation
+      Download                          Audit Logging
+      List                              ledgerpoint.env
+      Delete                                   |
+      Share                                    v
+      Revoke                         Application Audit Log
+             |                                 |
+             v                                 v
+          Azure CLI                     audit-monitor.sh
+             |                                 |
+             v                                 |
+      Microsoft Entra ID                       |
+         + Azure RBAC                          |
+             |                                 |
+             v                                 v
+      Azure Blob Storage ------------> Log Analytics Workspace
+             |                         -----------------------
+       +-----+------+                  StorageBlobLogs
+       |            |                  LedgerPointShareAudit_CL
+       v            v                          |
+    originals   temporary-shares              v
+       |            |                  storage-audit.kql
+       v            v
+    Protected    Read-only HTTPS
+    Master       User Delegation SAS
+    Documents       |
+                    v
+              External Auditor
 ```
 
-The `originals` container stores the master financial documents.
+### 4.2 Infrastructure Deployment
 
-The `temporary-shares` container stores individually created copies for external auditors.
+The `deploy.sh` script provisions the Azure infrastructure and saves the deployment parameters locally.
 
-Revoking an auditor's access deletes the relevant temporary copy without deleting the original document or affecting other independent auditor shares.
+```text
+deploy.sh
+    |
+    +-- Azure Resource Group
+    |
+    +-- Azure Storage Account
+    |       |
+    |       +-- originals
+    |       +-- temporary-shares
+    |
+    +-- Storage Security Configuration
+    |
+    +-- SAS Expiration Policy
+    |
+    +-- config/ledgerpoint.env
+```
 
-External auditors connect directly to Azure Blob Storage through a secure SAS URL without requiring an Azure account or access to the internal CLI.
-
-### 4.2 Modular Application Design
-
-The application is divided into six operational modules.
+### 4.3 Modular Application Design
 
 | Module | Script | Responsibility |
 |---|---|---|
-| Upload | `scripts/modules/upload/upload.sh` | Upload documents to the originals container |
-| Download | `scripts/modules/download/download.sh` | Download authorized original documents |
-| List | `scripts/modules/list/list.sh` | List documents in supported containers |
-| Delete | `scripts/modules/delete/delete.sh` | Delete original documents with explicit confirmation |
-| Share | `scripts/modules/share/share.sh` | Create temporary auditor copies and secure SAS links |
+| Upload | `scripts/modules/upload/upload.sh` | Upload original documents |
+| Download | `scripts/modules/download/download.sh` | Download original documents |
+| List | `scripts/modules/list/list.sh` | List documents |
+| Delete | `scripts/modules/delete/delete.sh` | Delete original documents |
+| Share | `scripts/modules/share/share.sh` | Generate temporary auditor access |
 | Revoke | `scripts/modules/revoke/revoke.sh` | Revoke individual auditor access |
 
-### 4.3 Supporting Application Components
+### 4.4 Supporting Components
 
 | Component | Responsibility |
 |---|---|
-| `scripts/ledgerpoint.sh` | Main command dispatcher, validation, configuration, and audit logging |
-| `scripts/deploy.sh` | Azure infrastructure deployment and security configuration |
-| `scripts/cleanup.sh` | Identification and removal of expired temporary shares |
-| `config/config.example.env` | Example environment configuration |
-| `tests/test-storage.sh` | Storage functionality regression tests |
-| `tests/test-sharing.sh` | Sharing and revocation regression tests |
+| `scripts/deploy.sh` | Infrastructure deployment |
+| `scripts/ledgerpoint.sh` | Main application and command dispatcher |
+| `scripts/cleanup.sh` | Expired-share cleanup |
+| `scripts/audit-monitor.sh` | Centralized audit configuration and synchronization |
+| `queries/storage-audit.kql` | Unified audit report |
+| `config/config.example.env` | Example configuration template |
+| `config/ledgerpoint.env` | Locally generated deployment configuration |
+| `tests/test-storage.sh` | Storage regression tests |
+| `tests/test-sharing.sh` | Sharing and revocation tests |
 | `tests/test-security.sh` | Security regression tests |
 
-### 4.4 Architectural Benefits
-
-The modular architecture provides:
+### 4.5 Architectural Benefits
 
 - Separation of concerns.
-- Clearly defined operational responsibilities.
-- Improved code readability and maintainability.
-- Easier troubleshooting and debugging.
-- Easier collaboration between group members.
-- Reduced likelihood of Git merge conflicts.
-- Simplified development and testing of individual modules.
-- Preservation of existing application commands.
-- Preservation of shared configuration and security controls.
-- A foundation for future architectural expansion.
+- Improved code readability.
+- Independent module maintenance.
+- Simplified troubleshooting.
+- Reusable infrastructure deployment.
+- Reduced configuration duplication.
+- Improved team collaboration.
+- Automated verification.
 
-LedgerPoint is a modular application with a unified CLI core supported by Azure-managed cloud services.
+The operational modules are loaded into the same Bash application process. They are not independently deployed microservices.
 
-The operational modules are separated at the source-code level but are loaded into the same Bash application process. They are not independently deployed microservices.
+---
 
-## 5. Azure Environment
+## 5. Azure Environment and Configuration
 
-| Resource | Name |
+LedgerPoint supports independent Azure deployments.
+
+Users provide their own Azure configuration during deployment.
+
+| Parameter | Configuration |
 |---|---|
-| Resource Group | `rg-ledgerpoint-capstone` |
-| Storage Account | `lpg21795439984` |
+| Azure Subscription ID | User-defined |
+| Resource Group | User-defined |
+| Storage Account | User-defined and globally unique |
 | Azure Region | `eastus` |
 | Original Container | `originals` |
 | Auditor Container | `temporary-shares` |
-| Log Analytics Workspace | `law-ledgerpoint-capstone` |
-| Diagnostic Setting | `ledgerpoint-blob-audit` |
+| Log Analytics Workspace | User-defined |
+| Diagnostic Setting | `ledgerpoint-storage-audit` |
+| Custom Audit Table | `LedgerPointShareAudit_CL` |
+| Data Collection Rule | `ledgerpoint-lifecycle-dcr` |
 
-These names describe the tested capstone environment. Another deployment must use its own valid configuration.
+### 5.1 Example Deployment
+
+The following names are examples and can be replaced with valid Azure resource names.
+
+| Resource | Example |
+|---|---|
+| Resource Group | `rg-ledgerpoint-demo` |
+| Storage Account | `ledgerpointdemo12345` |
+| Log Analytics Workspace | `law-ledgerpoint-demo` |
+| Region | `eastus` |
+
+Storage Account names must be globally available and contain between 3 and 24 lowercase letters or numbers.
+
+### 5.2 Shared Configuration
+
+After successful deployment, `deploy.sh` generates:
+
+```text
+config/ledgerpoint.env
+```
+
+The generated file contains the deployment parameters:
+
+```bash
+SUBSCRIPTION_ID=your-subscription-id
+RESOURCE_GROUP=your-resource-group
+STORAGE_ACCOUNT=your-storage-account
+LOCATION=eastus
+```
+
+Supporting scripts retrieve their Azure parameters from this file.
+
+When required configuration is unavailable, the scripts request the missing parameters from the user.
+
+Users with existing LedgerPoint infrastructure can configure the application without deploying another environment, provided the required resources and permissions already exist.
+
+The generated configuration file is excluded from Git version control.
+
+---
 
 ## 6. Security Controls
 
-The implementation uses:
+LedgerPoint implements the following security controls:
 
 - Disabled anonymous Blob access.
 - Disabled Shared Key authentication.
 - HTTPS-only storage access.
-- Minimum TLS 1.2.
-- Microsoft Entra authentication for staff operations.
-- Azure RBAC for Blob data access.
-- Read-only, HTTPS-only User Delegation SAS links.
-- Blob-level SAS authorization.
-- Default SAS validity of 15 minutes.
-- Minimum SAS validity of 1 minute.
-- Maximum SAS validity of 60 minutes.
-- Explicit UTC SAS start and expiration times.
-- Azure Storage SAS expiration policy configured to Block.
-- Individual temporary copies for auditor sharing.
-- Targeted early revocation of individual auditor shares.
-- Explicit confirmation before destructive CLI operations.
-- Expiration metadata on newly created auditor copies.
-- Separate local and Azure-side audit logging.
-- Git exclusions for local logs and confidential documents.
+- Minimum TLS version 1.2.
+- Microsoft Entra authentication.
+- Azure RBAC authorization.
+- Private Blob containers.
+- Read-only User Delegation SAS links.
+- HTTPS-only SAS access.
+- Explicit SAS start and expiration timestamps.
+- Maximum SAS expiration policy enforcement.
+- Individual temporary auditor copies.
+- Explicit confirmation before destructive operations.
+- Protection against accidental document overwriting.
+- Application and Azure-side audit logging.
+- Metadata-based expired-share cleanup.
+- Git exclusions for confidential files and local configuration.
 
 ### 6.1 SAS Expiration Policy
 
-The application enforces the following sharing policy:
-
 | Setting | Value |
 |---|---|
-| Default duration | 15 minutes |
-| Minimum duration | 1 minute |
-| Maximum duration | 60 minutes |
 | SAS type | User Delegation SAS |
 | Permission | Read-only |
 | Protocol | HTTPS-only |
 | Resource scope | Individual Blob |
-| Azure expiration policy action | Block |
-| Azure maximum validity interval | 0.01:00:00 |
+| Minimum duration | 1 minute |
+| Default duration | 15 minutes |
+| Maximum duration | 60 minutes |
+| Azure SAS expiration action | Block |
+| Azure maximum validity interval | `0.01:00:00` |
 
-The Azure expiration policy prevents requests using SAS tokens that violate the configured maximum validity interval.
+The application rejects sharing durations outside the permitted range.
 
-The CLI also rejects sharing durations outside the permitted range.
+The Azure Storage SAS expiration policy is configured to block supported requests that violate the maximum validity interval.
 
 ### 6.2 Revocation Policy
 
-Each auditor share uses an individually created temporary document copy.
+Each auditor share uses a separately named temporary document copy.
 
 When access is revoked:
 
-1. The application validates the temporary Blob name.
+1. The temporary Blob name is validated.
 2. Explicit confirmation is required.
-3. The relevant temporary auditor copy is deleted.
-4. Subsequent retrieval requests using the revoked URL fail.
-5. The original financial document remains intact.
-6. Other independent auditor shares remain unaffected.
+3. The corresponding temporary copy is deleted.
+4. Subsequent retrieval using the sharing URL fails.
+5. The original document remains intact.
+6. Other independently created auditor copies remain unaffected.
 
-SAS expiration and revocation prevent subsequent retrieval of the shared document but cannot recall copies previously saved by recipients.
+### 6.3 Security Considerations
 
-**Important:** The storage account's public network endpoint is enabled, but anonymous Blob access is disabled. This does not constitute private-endpoint network isolation.
+The public network endpoint remains enabled so external auditors can access documents through authorized SAS URLs.
+
+Anonymous Blob access remains disabled.
+
+A read-only SAS permits document retrieval but cannot prevent recipients from downloading or saving a copy.
+
+Expiration and revocation prevent subsequent authorized retrieval but cannot recall previously downloaded documents.
+
+SAS URLs are bearer credentials and must be shared securely.
+
+---
 
 ## 7. Project Structure
 
@@ -242,16 +323,20 @@ ledgerpoint-secure-storage/
 ├── .gitattributes
 ├── README.md
 ├── config/
-│   └── config.example.env
+│   ├── config.example.env
+│   └── ledgerpoint.env
 ├── docs/
 │   ├── architecture.md
 │   ├── phase-0-design.md
 │   ├── incident-report.md
 │   └── security-test-results.md
+├── queries/
+│   └── storage-audit.kql
 ├── scripts/
 │   ├── deploy.sh
 │   ├── ledgerpoint.sh
 │   ├── cleanup.sh
+│   ├── audit-monitor.sh
 │   └── modules/
 │       ├── upload/
 │       │   └── upload.sh
@@ -277,137 +362,292 @@ ledgerpoint-secure-storage/
 └── downloads/
 ```
 
-The `modules/` directory contains the application's six operational components.
+The deployment configuration, logs and download directories are generated or populated locally when required.
 
-The main `ledgerpoint.sh` script loads these modules and provides a consistent command-line interface.
+Local configuration, confidential documents, raw audit records and SAS credentials must not be committed to GitHub.
 
-Local logs, temporary downloads, and test documents must not be committed when they contain confidential information.
+---
 
 ## 8. Prerequisites
 
-The system requires:
+The project requires:
 
-- Bash or Git Bash
-- Azure CLI
-- An Azure subscription
-- Appropriate Azure management and Blob data permissions
-- An authenticated Azure CLI session
-- cURL
-- Git
+- An active Microsoft Azure subscription.
+- Azure CLI.
+- Bash or Git Bash.
+- Git.
+- Python 3, accessible through the `python` command.
+- cURL.
+- Appropriate Azure management permissions.
+- Appropriate Azure Blob data permissions.
+- Internet connectivity.
 
-Sign in to Azure:
+### 8.1 Obtain the Project
+
+Clone the LedgerPoint repository from GitHub and select the designated project branch.
+
+Alternatively, download the repository as a ZIP file and extract it.
+
+Execute all documented commands from the project root directory.
+
+### 8.2 Authenticate to Azure
 
 ```bash
 az login
-
-az account show --output table
 ```
 
-Set the project's configuration:
+Display available subscriptions:
 
 ```bash
-export RESOURCE_GROUP="rg-ledgerpoint-capstone"
-export STORAGE_ACCOUNT="lpg21795439984"
+az account list --output table
 ```
+
+Retrieve the active subscription ID:
+
+```bash
+az account show --query id --output tsv
+```
+
+### 8.3 Azure Permissions
+
+The deployment administrator requires permission to create Azure resources and assign the required RBAC roles.
+
+Operational staff require appropriate Blob data permissions.
+
+For the complete capstone demonstration, the deploying user can be assigned the Storage Blob Data Contributor role at Storage Account scope.
+
+### 8.4 Azure Resource Providers
+
+If required providers are not registered, an authorized administrator can register them:
+
+```bash
+az provider register --namespace Microsoft.Storage
+az provider register --namespace Microsoft.Insights
+az provider register --namespace Microsoft.OperationalInsights
+```
+
+Provider registration must complete before dependent resources can be provisioned.
+
+---
 
 ## 9. Infrastructure Deployment
 
-Validate the deployment script:
+### 9.1 Validate the Deployment Script
 
 ```bash
 bash -n scripts/deploy.sh
 ```
 
-Run:
+### 9.2 Deploy LedgerPoint
 
 ```bash
-./scripts/deploy.sh
+bash scripts/deploy.sh
 ```
 
-The current deployment script:
+The script requests:
 
-- Creates or reuses the resource group.
-- Creates or reuses the storage account.
-- Verifies storage security settings.
-- Disables anonymous Blob access.
-- Disables Shared Key authentication.
-- Configures HTTPS enforcement and minimum TLS requirements.
-- Configures the one-hour SAS expiration Block policy.
-- Ensures the two private containers exist.
-- Verifies the configured security controls.
+```text
+Enter Azure subscription ID:
+Enter resource group name:
+Enter storage account name:
+```
 
-**Current limitation:** RBAC role assignment, resource-provider registration, and Log Analytics diagnostic configuration are not yet fully automated by `deploy.sh`. These must be prepared separately in a fresh environment.
+Provide valid parameters belonging to your Azure subscription.
+
+The script:
+
+1. Selects the intended Azure subscription.
+2. Creates the Resource Group.
+3. Creates the Storage Account.
+4. Configures storage security.
+5. Configures the one-hour SAS expiration policy.
+6. Creates the two private containers.
+7. Displays the deployed security configuration.
+8. Saves the deployment parameters locally.
+
+### 9.3 Load Deployment Configuration
+
+```bash
+source config/ledgerpoint.env
+
+export SUBSCRIPTION_ID RESOURCE_GROUP STORAGE_ACCOUNT LOCATION
+```
+
+### 9.4 Configure Blob Data Permissions
+
+Retrieve the authenticated user's identity:
+
+```bash
+USER_ID=$(az ad signed-in-user show \
+    --query id \
+    --output tsv | tr -d '\r')
+```
+
+Retrieve the Storage Account resource ID:
+
+```bash
+STORAGE_ID=$(az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
+    --query id \
+    --output tsv | tr -d '\r')
+```
+
+Assign the required role:
+
+```bash
+MSYS2_ARG_CONV_EXCL='*' az role assignment create \
+    --assignee-object-id "$USER_ID" \
+    --assignee-principal-type User \
+    --role "Storage Blob Data Contributor" \
+    --scope "$STORAGE_ID" \
+    --output table
+```
+
+Azure RBAC permissions may require time to propagate.
+
+### 9.5 Verify Storage Access
+
+```bash
+bash scripts/ledgerpoint.sh list originals
+```
+
+For a newly deployed environment, the expected result is:
+
+```json
+[]
+```
+
+This indicates that the application successfully accessed the empty originals container.
+
+### 9.6 Configure Centralized Auditing
+
+```bash
+bash scripts/audit-monitor.sh setup
+```
+
+Provide a Log Analytics Workspace name when requested.
+
+The setup script configures:
+
+- Log Analytics Workspace.
+- Azure Blob diagnostic settings.
+- Custom audit table.
+- Data Collection Rule.
+- Audit ingestion permissions.
+
+For subsequent audit commands, retain the same workspace name:
+
+```bash
+export LOG_ANALYTICS_WORKSPACE="your-workspace-name"
+```
+
+Azure Storage and Azure Monitor usage may incur charges.
+
+---
 
 ## 10. Application Commands
 
-All application commands should be executed from the project directory.
+All operational commands are executed through `ledgerpoint.sh`.
 
-The modular application retains the original command-line interface. Users do not need to execute individual module files directly.
+Individual module files do not need to be executed directly.
 
 ### 10.1 Display Help
 
 ```bash
-./scripts/ledgerpoint.sh help
+bash scripts/ledgerpoint.sh help
 ```
 
 ### 10.2 List Original Documents
 
 ```bash
-./scripts/ledgerpoint.sh list originals
+bash scripts/ledgerpoint.sh list originals
 ```
 
 ### 10.3 List Temporary Auditor Copies
 
 ```bash
-./scripts/ledgerpoint.sh list temporary-shares
+bash scripts/ledgerpoint.sh list temporary-shares
 ```
 
-### 10.4 Upload a Document
+### 10.4 Create a Fictional Sample Document
 
 ```bash
-./scripts/ledgerpoint.sh upload samples/example.txt
+mkdir -p samples
+
+printf 'LedgerPoint fictional financial document\n' \
+    > samples/example.txt
 ```
 
-### 10.5 Download a Document
+### 10.5 Upload a Document
 
 ```bash
-./scripts/ledgerpoint.sh download example.txt
+bash scripts/ledgerpoint.sh upload samples/example.txt
 ```
 
-### 10.6 Delete a Document
+Upload using a different Blob name:
 
 ```bash
-./scripts/ledgerpoint.sh delete example.txt --confirm
+bash scripts/ledgerpoint.sh upload \
+    samples/example.txt financial-report.txt
 ```
 
-### 10.7 Create a Temporary Auditor Link
-
-Create a temporary auditor link using the default 15-minute duration:
+### 10.6 Download a Document
 
 ```bash
-SAS_URL="$(./scripts/ledgerpoint.sh share example.txt)"
+bash scripts/ledgerpoint.sh download example.txt
 ```
 
-Alternatively, create a link with a specified duration:
+Downloaded documents are saved in:
+
+```text
+downloads/
+```
+
+Existing local documents are protected against accidental overwriting.
+
+### 10.7 Delete a Document
 
 ```bash
-SAS_URL="$(./scripts/ledgerpoint.sh share example.txt 30)"
+bash scripts/ledgerpoint.sh delete example.txt --confirm
 ```
 
-Use one command for each intended share.
+Deletion requires explicit confirmation.
 
-The SAS URL is captured in a shell variable rather than printed.
+### 10.8 Create a Temporary Auditor Link
 
-The default SAS duration is 15 minutes, with a maximum of 60 minutes.
+Generate a link with the default 15-minute duration:
 
-### 10.8 Identify the Temporary Auditor Copy
+```bash
+SAS_URL="$(bash scripts/ledgerpoint.sh share example.txt)"
+```
+
+Alternatively, specify a duration:
+
+```bash
+SAS_URL="$(bash scripts/ledgerpoint.sh share example.txt 30)"
+```
+
+Execute only one sharing command for each intended auditor share.
+
+The generated URL is stored in a shell variable to avoid unnecessarily displaying the credential.
+
+Deliver the link privately to the intended auditor.
+
+### 10.9 Identify the Temporary Auditor Copy
 
 ```bash
 SHARE_BLOB="${SAS_URL%%\?*}"
 SHARE_BLOB="${SHARE_BLOB##*/}"
 ```
 
-### 10.9 Verify Auditor Access
+Alternatively, list available temporary copies:
+
+```bash
+bash scripts/ledgerpoint.sh list temporary-shares
+```
+
+### 10.10 Verify Auditor Access
 
 ```bash
 curl -sS -o /dev/null \
@@ -415,19 +655,19 @@ curl -sS -o /dev/null \
     "$SAS_URL"
 ```
 
-Expected result for an active, valid link:
+Expected result:
 
 ```text
 HTTP status: 200
 ```
 
-### 10.10 Revoke Auditor Access
+### 10.11 Revoke Auditor Access
 
 ```bash
-./scripts/ledgerpoint.sh revoke "$SHARE_BLOB" --confirm
+bash scripts/ledgerpoint.sh revoke "$SHARE_BLOB" --confirm
 ```
 
-Verify that the revoked link no longer works:
+Verify the revoked link:
 
 ```bash
 curl -sS -o /dev/null \
@@ -435,49 +675,66 @@ curl -sS -o /dev/null \
     "$SAS_URL"
 ```
 
-The tested revocation mechanism returned HTTP 404 after the temporary Blob was deleted.
+The tested revocation mechanism returns:
 
-### 10.11 Clear Temporary Credentials
-
-```bash
-unset SAS_URL
-unset SHARE_BLOB
+```text
+HTTP status: 404
 ```
 
-SAS expiry prevents new authorized requests after expiration but does not delete the temporary Blob or recall files previously downloaded by the recipient.
+The temporary copy is removed while the original document remains intact.
 
-A read-only SAS permits retrieval of document contents and does not independently enforce download prevention.
+### 10.12 Clear Temporary Credentials
+
+```bash
+unset SAS_URL SHARE_BLOB
+```
+
+---
 
 ## 11. Expired-Share Cleanup
 
-Preview cleanup candidates without deleting anything:
+The cleanup script identifies expired temporary auditor copies using their naming convention and expiry metadata.
+
+### 11.1 Preview Cleanup
 
 ```bash
-./scripts/cleanup.sh
+bash scripts/cleanup.sh --dry-run
 ```
 
-Apply cleanup with confirmation:
+Dry-run mode does not delete documents.
+
+### 11.2 Apply Cleanup
 
 ```bash
-./scripts/cleanup.sh --apply --confirm
+bash scripts/cleanup.sh --apply --confirm
 ```
 
-The cleanup script only considers `auditor-` objects in `temporary-shares` with LedgerPoint management and expiry metadata.
+The cleanup script only considers eligible documents within:
 
-Older temporary copies created before metadata was implemented require separate, authorized review.
+```text
+temporary-shares
+```
 
-Cleanup currently requires manual invocation. Production scheduling and additional safeguards remain future improvements.
+Eligible documents must:
 
-## 12. Audit Logging
+- Begin with `auditor-`.
+- Contain LedgerPoint management metadata.
+- Contain a valid expiration timestamp.
+- Have reached their expiration time.
 
-LedgerPoint uses two complementary logging mechanisms:
+The original documents are not targeted by cleanup.
 
-- Application-level audit logging.
-- Azure-side Blob Storage diagnostic logging.
+Older temporary documents without the required metadata must be reviewed separately.
 
-### 12.1 Application Logging
+---
 
-Local application events are recorded in:
+## 12. Centralized Audit Logging
+
+LedgerPoint combines native Azure diagnostic records with application-level sharing lifecycle records.
+
+### 12.1 Local Application Logging
+
+Application audit events are recorded in:
 
 ```text
 logs/ledgerpoint-audit.tsv
@@ -485,59 +742,140 @@ logs/ledgerpoint-audit.tsv
 
 Records include:
 
-- Timestamp.
-- Operator.
+- UTC timestamp.
+- Actor.
 - Operation.
 - Target document.
 - Operation result.
 - Additional event details.
 
-Shared audit functions are maintained within the main application and are available to the operational modules.
+Complete SAS URLs and tokens must never be stored in audit logs.
 
-Raw audit logs must be protected and sanitized before sharing.
+### 12.2 Native Azure Diagnostic Logging
 
-Complete SAS URLs must never be recorded in application audit logs.
-
-### 12.2 Azure Diagnostic Logging
-
-Blob diagnostic categories enabled:
+The following Azure Blob diagnostic categories are configured:
 
 - `StorageRead`
 - `StorageWrite`
 - `StorageDelete`
 
-Azure Blob diagnostic logs provide evidence of requests made directly to Azure Storage, including external auditor requests that bypass the internal Bash application.
+Native storage records are collected in:
 
-The records were successfully queried from the Log Analytics `StorageBlobLogs` table.
-
-A verified sample query is:
-
-```kusto
+```text
 StorageBlobLogs
-| where TimeGenerated > ago(24h)
-| summarize Events=count() by Category
-| order by Category asc
 ```
 
-During earlier testing, the workspace returned five events across the three categories.
+These records provide visibility into operations across the Storage Account, including requests made outside the LedgerPoint application.
 
-### 12.3 Audit and Identity Limitations
+### 12.3 Custom Application Audit Records
 
-User Delegation SAS links are bearer credentials.
+Selected sharing and revocation events are synchronized with Azure Monitor.
 
-Although Azure can record SAS-authorized requests, timestamps, request outcomes, and available requester information, possession of a SAS link does not conclusively establish the identity of the individual using it.
+The custom audit table is:
 
-Successful Blob retrieval requests may represent browser viewing, downloading, or partial-content retrieval.
+```text
+LedgerPointShareAudit_CL
+```
 
-They must not automatically be interpreted as completed downloads saved to a recipient's device.
+The Data Collection Rule processes the application records and delivers them to the Log Analytics Workspace.
 
-Log Analytics ingestion may incur Azure charges.
+### 12.4 Synchronize Audit Records
+
+```bash
+bash scripts/audit-monitor.sh sync
+```
+
+The synchronization process retains local records and tracks previously submitted events to reduce duplicate ingestion.
+
+### 12.5 Execute and Synchronize an Operation
+
+For example:
+
+```bash
+bash scripts/audit-monitor.sh run share example.txt 15
+```
+
+The wrapper executes the LedgerPoint operation and attempts to synchronize the associated application audit events.
+
+### 12.6 Generate the Unified Audit Report
+
+```bash
+bash scripts/audit-monitor.sh report
+```
+
+Alternatively, save the generated query locally:
+
+```bash
+mkdir -p logs
+
+bash scripts/audit-monitor.sh report \
+    > logs/storage-audit-generated.kql
+```
+
+Open the generated query and execute it in the Logs section of the configured Log Analytics Workspace.
+
+The query dynamically uses the configured Storage Account and available directory identity information.
+
+### 12.7 Audit Report Coverage
+
+| Information | Audit Source |
+|---|---|
+| Document upload and update | Azure Storage |
+| Document listing | Azure Storage |
+| Document retrieval | Azure Storage |
+| Document deletion | Azure Storage |
+| Document copying | Azure Storage |
+| Delegation key requests | Azure Storage |
+| SAS generation | Application audit |
+| Sharing expiration timestamp | Application audit |
+| Share revocation | Application and Azure Storage |
+| Employee identity | Available Azure and application records |
+| Request timestamp | Azure and application records |
+| Request result | Azure and application records |
+| Caller IP address | Azure Storage |
+| Recorded sharing duration | Correlated lifecycle records |
+
+### 12.8 Audit and Identity Limitations
+
+SAS links are bearer credentials.
+
+Azure can record SAS-authorized requests, request outcomes and available requester information. However, it cannot conclusively identify the individual possessing the link.
+
+Successful document retrieval may represent viewing, downloading or partial-content retrieval.
+
+Recorded sharing duration represents the observed or scheduled validity interval, not the time an auditor physically spent viewing a document.
+
+Each independent LedgerPoint deployment should maintain separate local audit records and its own audit workspace to avoid mixing sharing lifecycle records between environments.
+
+Azure diagnostic logging is not retroactive, and log ingestion may incur charges.
+
+---
 
 ## 13. Automated Testing
 
-LedgerPoint includes three automated regression test suites.
+LedgerPoint includes three automated regression test suites containing 32 tests.
 
-### 13.1 Storage Functionality Tests
+The automated tests create disposable fictional documents and attempt to remove their test resources after execution.
+
+### 13.1 Bash Syntax Validation
+
+Validate all Bash scripts:
+
+```bash
+(
+set -e
+
+while IFS= read -r -d '' file
+do
+    bash -n "$file"
+    echo "PASS: $file"
+done < <(find scripts tests -type f -name '*.sh' -print0)
+
+echo "SUCCESS: All Bash syntax checks passed."
+)
+```
+
+### 13.2 Storage Functionality Tests
 
 ```bash
 bash tests/test-storage.sh
@@ -545,16 +883,16 @@ bash tests/test-storage.sh
 
 The storage suite verifies:
 
-1. Local test document creation.
+1. Fictional document creation.
 2. Document upload.
-3. Azure Blob existence.
+3. Blob existence.
 4. Document listing.
 5. Document download.
-6. Document content integrity.
+6. Document integrity.
 7. Document deletion.
 8. Successful deletion verification.
 
-### 13.2 Sharing and Revocation Tests
+### 13.3 Sharing and Revocation Tests
 
 ```bash
 bash tests/test-sharing.sh
@@ -562,20 +900,20 @@ bash tests/test-sharing.sh
 
 The sharing suite verifies:
 
-1. Fictional test document creation.
+1. Fictional document creation.
 2. Original document upload.
-3. Secure sharing link generation.
+3. Secure SAS link generation.
 4. Temporary auditor copy existence.
-5. Authorized auditor retrieval.
-6. Rejection of revocation without confirmation.
-7. Successful access revocation.
-8. Temporary auditor copy deletion.
-9. Denial of the revoked link.
+5. Authorized auditor access.
+6. Rejection of unconfirmed revocation.
+7. Successful revocation.
+8. Temporary copy deletion.
+9. Revoked link denial.
 10. Original document preservation.
-11. Disposable original deletion.
-12. Test cleanup verification.
+11. Disposable document deletion.
+12. Successful cleanup verification.
 
-### 13.3 Security Regression Tests
+### 13.4 Security Regression Tests
 
 ```bash
 bash tests/test-security.sh
@@ -583,215 +921,190 @@ bash tests/test-security.sh
 
 The security suite verifies:
 
-1. Azure Storage security settings.
-2. Disposable security document upload.
+1. Azure Storage security configuration and SAS policy settings.
+2. Disposable document upload.
 3. Anonymous access denial.
-4. Rejection of deletion without confirmation.
+4. Rejection of unconfirmed deletion.
 5. Original document protection.
-6. Secure HTTPS auditor link generation.
-7. Authorized read-only auditor access.
+6. Secure HTTPS SAS link generation.
+7. Authorized document retrieval.
 8. Unauthorized auditor deletion denial.
-9. Temporary copy preservation after denied deletion.
+9. Temporary copy preservation.
 10. Early access revocation.
-11. Revoked-link denial and original preservation.
+11. Revoked link denial and original preservation.
 12. Disposable document cleanup.
 
-### 13.4 Verified Results — November 23, 2026
+### 13.5 Run All Automated Regression Tests
 
-| Test Suite | Result |
+```bash
+bash tests/test-storage.sh && \
+bash tests/test-sharing.sh && \
+bash tests/test-security.sh
+```
+
+The next suite executes only when the preceding suite succeeds.
+
+### 13.6 Historical Test Results
+
+| Test Date | Storage | Sharing | Security | Total |
+|---|---:|---:|---:|---:|
+| November 23, 2026 | 8/8 | 12/12 | 12/12 | 32/32 |
+| November 25, 2026 | 8/8 | 12/12 | 12/12 | 32/32 |
+| December 3, 2026 | 8/8 | 12/12 | 12/12 | 32/32 |
+
+### 13.7 Fresh Environment Validation — December 3, 2026
+
+The revised LedgerPoint application was deployed and tested using newly provisioned Azure resources rather than relying on the original capstone environment.
+
+| Validation | Result |
 |---|---|
-| Storage automation | 8/8 passed |
-| Secure sharing and revocation | 12/12 passed |
-| Security regression | 12/12 passed |
-| **Total** | **32/32 passed** |
+| Bash syntax validation | 13/13 passed |
+| Fresh Resource Group deployment | Passed |
+| Fresh Storage Account deployment | Passed |
+| Private container creation | Passed |
+| Storage security configuration | Passed |
+| SAS expiration Block policy configuration | Passed |
+| Automatic configuration generation | Passed |
+| RBAC role assignment | Passed |
+| Authenticated Blob access | Passed |
+| Audit infrastructure setup | Completed |
+| Storage regression tests | 8/8 passed |
+| Sharing regression tests | 12/12 passed |
+| Security regression tests | 12/12 passed |
+| **Total automated regression tests** | **32/32 passed** |
+| **Automated regression pass rate** | **100%** |
 
-### 13.5 Post-Modularisation Results — November 25, 2026
-
-Following the separation of the six operational functions into dedicated modules, all existing automated regression suites were executed again.
-
-| Test Suite | Before Modularisation | After Modularisation |
-|---|---|---|
-| Storage functionality | 8/8 passed | 8/8 passed |
-| Sharing and revocation | 12/12 passed | 12/12 passed |
-| Security regression | 12/12 passed | 12/12 passed |
-| **Total** | **32/32 passed** | **32/32 passed** |
-
-**Post-modularisation automated regression pass rate: 100%.**
-
-### 13.6 Individual Module Validation
-
-| Module | Live Functionality Test |
-|---|---|
-| Upload module | Passed |
-| Download module | Passed |
-| List module | Passed |
-| Delete module | Passed |
-| Share module | Passed |
-| Revoke module | Passed |
-
-All six operational modules passed live Azure functionality testing.
-
-### 13.7 Additional Security Verification
-
-| Security Check | Verified Result |
-|---|---|
-| Anonymous Blob access | Disabled |
-| Shared Key authentication | Disabled |
-| HTTPS enforcement | Enabled |
-| Minimum TLS | TLS 1.2 |
-| Default SAS duration | 15 minutes |
-| Maximum SAS duration | 60 minutes |
-| Azure SAS expiration policy | Block |
-| Valid auditor retrieval | HTTP 200 |
-| Anonymous document access | HTTP 409 |
-| Unauthorized auditor deletion | HTTP 403 |
-| Revoked auditor link | HTTP 404 |
-| Original document preservation | Passed |
-| Document integrity | Passed |
-| Disposable test document cleanup | Passed |
-
-Additional manual tests verified that revoking one auditor's share did not affect another independent auditor's share.
-
-The application also successfully rejected a requested sharing duration of 61 minutes.
+These results demonstrate that the revised application can provision and operate against a newly created LedgerPoint environment using configurable Azure parameters.
 
 ### 13.8 Document Integrity Verification
 
-SHA-256 hashing was used to verify that uploaded and downloaded documents contained identical data.
+Document integrity was verified through file comparison using `cmp`.
 
-The original and downloaded test documents returned matching SHA-256 hashes.
+Historical testing also used SHA-256 hashing to compare original and downloaded documents.
 
-The storage regression suite also successfully verified document integrity using `cmp`.
+The automated storage tests confirmed that downloaded document contents matched the original uploaded contents.
 
-This confirms that the tested upload and download operations preserved document contents.
+### 13.9 Scope of Verification
 
-### 13.9 Expired-Share Cleanup Verification
+The 32 automated tests cover the documented storage, sharing and security regression scenarios.
 
-Earlier expired-share cleanup testing reported the successful removal of an expired temporary copy.
+Natural SAS expiration, actual enforcement of out-of-policy SAS requests, expired-copy removal and centralized audit ingestion are separate verification scenarios.
 
-These tests validate the implemented scenarios and demonstrate that modularisation preserved the tested application functionality and security controls.
-
-The automated regression results do not constitute verification of every possible production security condition or every capstone acceptance criterion.
+---
 
 ## 14. Incident Report
 
-The incident report is available at:
+The project incident report is available at:
 
 ```text
 docs/incident-report.md
 ```
 
-It documents a cloud monitoring configuration failure caused by an unregistered `Microsoft.Insights` resource provider.
+The report documents an Azure monitoring configuration failure associated with an unregistered Microsoft.Insights resource provider.
 
-The provider was registered, diagnostic settings were enabled, and Azure Blob activity logs were successfully retrieved.
+The incident highlights the importance of:
 
-The incident demonstrates the importance of:
-
-- Resource-provider registration.
+- Azure resource-provider registration.
 - Infrastructure dependency verification.
-- Cloud diagnostic monitoring.
+- Diagnostic logging.
 - Systematic troubleshooting.
 - Root cause analysis.
-- Documenting corrective actions.
-- Verifying successful incident resolution.
+- Corrective action documentation.
+- Verification of incident resolution.
+
+---
 
 ## 15. Known Limitations and Future Improvements
 
-Before production deployment, the following should be addressed:
+LedgerPoint is an educational cloud engineering capstone solution.
 
-- Separate staff identities and role-based permission testing.
-- Reduction of broad administrative privileges.
-- Automatic provisioning of RBAC and monitoring dependencies.
+Potential production improvements include:
+
 - Scheduled expired-share cleanup.
-- Review of legacy temporary Blobs without expiry metadata.
-- Stronger protection and retention of application audit logs.
-- Formal approval and secure delivery of auditor sharing links.
-- Tracking the intended auditor for each share.
-- Improved failure recovery and concurrency controls.
-- Private network connectivity where required.
-- Additional integration and security tests.
-- Dedicated natural SAS expiration testing and acceptance evidence.
-- Improved browser-based document viewing for supported file formats.
-- Investigation and aggregation of external auditor retrieval logs.
-- Improved correlation between application audit events and Azure diagnostic records.
-- Potential separation of shared configuration, validation, and audit functions into common utility modules.
+- More granular staff RBAC permissions.
+- Dedicated external auditor identity verification.
+- Automated infrastructure deployment pipelines.
+- Enhanced audit record protection and retention.
+- Stronger concurrency and failure recovery controls.
+- Improved document viewing interfaces.
+- Private endpoint connectivity where appropriate.
+- Automated monitoring alerts.
+- Additional disaster recovery and data retention controls.
+- Account-specific custom audit record isolation.
+- Further automated integration and security tests.
 
-The current implementation is an educational capstone prototype, not a production-certified financial document platform.
+The current implementation is not represented as a production-certified financial document platform.
+
+---
 
 ## 16. Demonstration Workflow
 
-The final group demonstration should show:
+The LedgerPoint project demonstration follows this sequence:
 
-1. Azure Storage security configuration.
-2. Successful infrastructure deployment verification.
-3. Modular application architecture and project structure.
-4. Responsibilities of the six operational modules.
-5. Upload and download of a fictional document.
-6. Verification of document integrity.
-7. Generation of a temporary auditor link.
-8. Successful read access without an Azure login.
-9. Default and maximum SAS duration controls.
-10. Rejection of an unauthorized DELETE operation.
-11. Early revocation of one auditor share.
-12. Denial of subsequent access through the revoked link.
-13. Preservation of the original document.
-14. Natural expiration of an auditor sharing link.
-15. Automated regression test results.
-16. Application and Azure audit evidence.
-17. Expired-share cleanup behavior.
-18. Incident report and lessons learned.
+1. Authenticate to Azure.
+2. Deploy a new LedgerPoint environment.
+3. Verify the Resource Group and Storage Account.
+4. Verify private containers and security configurations.
+5. Configure Azure RBAC.
+6. Configure centralized auditing.
+7. Upload a fictional document.
+8. List and download the document.
+9. Verify document integrity.
+10. Generate a temporary auditor link.
+11. Demonstrate authorized read access.
+12. Demonstrate unauthorized deletion denial.
+13. Revoke the temporary auditor link.
+14. Confirm that the revoked link fails.
+15. Verify that the original document remains intact.
+16. Demonstrate SAS expiration and expired-share cleanup.
+17. Synchronize application audit records.
+18. Review centralized audit evidence.
+19. Present automated regression test results.
+20. Present the incident report and lessons learned.
 
-Never display complete SAS URLs or confidential document contents during the demonstration.
+Complete SAS credentials and confidential document contents must not be exposed during the demonstration.
+
+---
 
 ## 17. Project Status
 
-### Completed and Verified
+### Implementation
 
-- Core CLI functionality.
-- Azure Storage configuration.
+- Reusable Azure infrastructure deployment.
+- Shared deployment configuration.
+- Independent Azure environment support.
+- Modular Bash application.
+- Six operational document management modules.
 - Private Blob containers.
-- Microsoft Entra authentication integration.
-- Azure RBAC integration.
+- Microsoft Entra authentication.
+- Azure RBAC authorization.
 - Secure temporary auditor sharing.
-- Individual share revocation.
-- SAS default and maximum duration controls.
-- Azure SAS expiration Block policy.
+- Individual access revocation.
+- SAS expiration policy.
+- Expired-share cleanup automation.
 - Application audit logging.
-- Azure diagnostic logging.
-- Log Analytics query execution.
-- Modular application architecture.
-- Separation of six operational functions.
-- Bash syntax validation.
-- Live functionality testing of all six modules.
-- SHA-256 document integrity verification.
-- Automated storage regression testing.
-- Automated sharing regression testing.
-- Automated security regression testing.
+- Azure diagnostic logging configuration.
+- Custom audit ingestion infrastructure.
+- Dynamic KQL audit reporting.
+- Automated regression testing.
+- Deployment and operational documentation.
 
-### Current Regression Testing Status
+### Latest Regression Results
 
 | Category | Result |
 |---|---|
-| Operational modules | 6/6 passed |
-| Automated storage tests | 8/8 passed |
-| Automated sharing tests | 12/12 passed |
-| Automated security tests | 12/12 passed |
+| Bash scripts | 13/13 passed |
+| Fresh infrastructure deployment | Passed |
+| RBAC and storage access | Passed |
+| Storage functionality | 8/8 passed |
+| Sharing and revocation | 12/12 passed |
+| Security regression | 12/12 passed |
 | **Total automated regression tests** | **32/32 passed** |
 | **Automated regression pass rate** | **100%** |
 
-### Remaining Activities
+**Latest successful regression testing date: December 3, 2026.**
 
-- Final architecture documentation.
-- Publication of the modular application to the designated group GitHub branch.
-- Detailed auditor retrieval log investigation.
-- Browser-based document viewing improvements.
-- Natural SAS expiration acceptance evidence.
-- Completion of remaining role-based permission tests.
-- Final sanitized submission evidence.
-- Group integration and demonstration preparation.
-
-The modular application has successfully passed all existing automated regression tests as of November 25, 2026.
-
-The project remains under development until all outstanding capstone acceptance requirements and deliverables have been completed and verified.
+The LedgerPoint solution demonstrates reusable cloud infrastructure provisioning, secure document management, temporary external access, modular automation and automated security verification.
 
 ---
 

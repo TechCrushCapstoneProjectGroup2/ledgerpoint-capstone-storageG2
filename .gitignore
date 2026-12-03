@@ -5,6 +5,7 @@
 !config/config.example.env
 *.key
 *.pem
+config/ledgerpoint.env
 
 # Local logs
 logs/

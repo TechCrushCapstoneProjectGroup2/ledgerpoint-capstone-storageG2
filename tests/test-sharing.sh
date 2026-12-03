@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 
 set -Eeuo pipefail
@@ -17,15 +16,49 @@ cd "$PROJECT_ROOT"
 # 1. CHECK REQUIREMENTS
 # ==========================================
 
+for tool in az curl
+do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "FAIL: Required tool not found: $tool" >&2
+        exit 1
+    fi
+done
+
+# Load saved deployment configuration.
+CONFIG_FILE="$PROJECT_ROOT/config/ledgerpoint.env"
+
+if [[ -f "$CONFIG_FILE" ]]; then
+    source "$CONFIG_FILE"
+fi
+
+# Request missing Azure parameters.
+if [[ -z "${SUBSCRIPTION_ID:-}" ]]; then
+    read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
+fi
+
+if [[ -z "${RESOURCE_GROUP:-}" ]]; then
+    read -rp "Enter resource group name: " RESOURCE_GROUP
+fi
+
 if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
-    echo "FAIL: STORAGE_ACCOUNT is not configured."
+    read -rp "Enter storage account name: " STORAGE_ACCOUNT
+fi
+
+if [[ -z "$SUBSCRIPTION_ID" || -z "$RESOURCE_GROUP" || -z "$STORAGE_ACCOUNT" ]]; then
+    echo "FAIL: Azure configuration values must not be empty." >&2
     exit 1
 fi
 
-if ! command -v curl >/dev/null 2>&1; then
-    echo "FAIL: curl is required."
-    exit 1
-fi
+az account set --subscription "$SUBSCRIPTION_ID"
+
+# Verify that the target storage account is in the selected resource group.
+az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
+    --output none
+
+# Make configuration available to ledgerpoint.sh child processes.
+export SUBSCRIPTION_ID RESOURCE_GROUP STORAGE_ACCOUNT
 
 mkdir -p logs
 
@@ -56,9 +89,9 @@ cleanup() {
 
         echo "Cleanup: Removing temporary auditor copy..."
 
-        ./scripts/ledgerpoint.sh revoke \
+        bash scripts/ledgerpoint.sh revoke \
             "$SHARE_BLOB" --confirm >/dev/null 2>&1 ||
-            echo "WARNING: Check the temporary auditor copy in Azure."
+            echo "WARNING: Check the temporary auditor copy in Azure." >&2
     fi
 
     # Remove the disposable original if it
@@ -67,12 +100,13 @@ cleanup() {
 
         echo "Cleanup: Removing disposable original..."
 
-        ./scripts/ledgerpoint.sh delete \
+        bash scripts/ledgerpoint.sh delete \
             "$BLOB_NAME" --confirm >/dev/null 2>&1 ||
-            echo "WARNING: Check the test original in Azure."
+            echo "WARNING: Check the test original in Azure." >&2
     fi
 
-    rm -f -- "$SOURCE_FILE"
+    rm -f -- "$SOURCE_FILE" ||
+        echo "WARNING: Unable to remove the local test file." >&2
 
     # Discard the confidential SAS URL variable.
     unset SAS_URL
@@ -100,7 +134,7 @@ echo "PASS: Test document created."
 
 echo "TEST 2: Upload original document"
 
-./scripts/ledgerpoint.sh upload \
+bash scripts/ledgerpoint.sh upload \
     "$SOURCE_FILE" "$BLOB_NAME"
 
 ORIGINAL_PRESENT=true
@@ -116,10 +150,10 @@ echo "TEST 3: Generate temporary auditor link"
 
 # Keep the SAS URL in a shell variable.
 # Never display it in the terminal.
-SAS_URL="$(./scripts/ledgerpoint.sh share "$BLOB_NAME" 30)"
+SAS_URL="$(bash scripts/ledgerpoint.sh share "$BLOB_NAME" 30 | tr -d '\r')"
 
-if [[ "$SAS_URL" != https://*\?* ]]; then
-    echo "FAIL: Valid HTTPS sharing URL not generated."
+if [[ "$SAS_URL" != "https://${STORAGE_ACCOUNT}.blob.core.windows.net/temporary-shares/"*\?* ]]; then
+    echo "FAIL: Valid HTTPS sharing URL not generated." >&2
     exit 1
 fi
 
@@ -127,8 +161,9 @@ fi
 SHARE_BLOB="${SAS_URL%%\?*}"
 SHARE_BLOB="${SHARE_BLOB##*/}"
 
-if [[ "$SHARE_BLOB" != auditor-* ]]; then
-    echo "FAIL: Invalid temporary auditor blob name."
+# Only allow cleanup of the uniquely named copy of this test document.
+if [[ "$SHARE_BLOB" != auditor-*-"$BLOB_NAME" ]]; then
+    echo "FAIL: Invalid temporary auditor blob name." >&2
     exit 1
 fi
 
@@ -149,7 +184,7 @@ EXISTS="$(az storage blob exists \
     --name "$SHARE_BLOB" \
     --auth-mode login \
     --query exists \
-    --output tsv)"
+    --output tsv | tr -d '\r')"
 
 if [[ "$EXISTS" != "true" ]]; then
     echo "FAIL: Temporary auditor copy not found."
@@ -167,6 +202,8 @@ echo "TEST 5: Verify auditor access"
 
 HTTP_BEFORE="$(curl \
     --silent --show-error \
+    --connect-timeout 10 \
+    --max-time 30 \
     --output /dev/null \
     --write-out '%{http_code}' \
     "$SAS_URL")"
@@ -185,10 +222,24 @@ echo "PASS: Auditor access returned HTTP 200."
 
 echo "TEST 6: Reject revocation without confirmation"
 
-if ./scripts/ledgerpoint.sh revoke \
+if bash scripts/ledgerpoint.sh revoke \
     "$SHARE_BLOB" >/dev/null 2>&1; then
 
     echo "FAIL: Revocation succeeded without --confirm."
+    exit 1
+fi
+
+# Confirm the rejected command did not remove the auditor copy.
+EXISTS="$(az storage blob exists \
+    --account-name "$STORAGE_ACCOUNT" \
+    --container-name temporary-shares \
+    --name "$SHARE_BLOB" \
+    --auth-mode login \
+    --query exists \
+    --output tsv | tr -d '\r')"
+
+if [[ "$EXISTS" != "true" ]]; then
+    echo "FAIL: Auditor copy disappeared after rejected revocation."
     exit 1
 fi
 
@@ -201,7 +252,7 @@ echo "PASS: Missing confirmation was rejected."
 
 echo "TEST 7: Revoke auditor access"
 
-./scripts/ledgerpoint.sh revoke \
+bash scripts/ledgerpoint.sh revoke \
     "$SHARE_BLOB" --confirm
 
 echo "PASS: Revocation command succeeded."
@@ -219,7 +270,7 @@ EXISTS="$(az storage blob exists \
     --name "$SHARE_BLOB" \
     --auth-mode login \
     --query exists \
-    --output tsv)"
+    --output tsv | tr -d '\r')"
 
 if [[ "$EXISTS" != "false" ]]; then
     echo "FAIL: Auditor copy still exists."
@@ -239,6 +290,8 @@ echo "TEST 9: Verify revoked link cannot download"
 
 HTTP_AFTER="$(curl \
     --silent --show-error \
+    --connect-timeout 10 \
+    --max-time 30 \
     --output /dev/null \
     --write-out '%{http_code}' \
     "$SAS_URL")"
@@ -263,7 +316,7 @@ EXISTS="$(az storage blob exists \
     --name "$BLOB_NAME" \
     --auth-mode login \
     --query exists \
-    --output tsv)"
+    --output tsv | tr -d '\r')"
 
 if [[ "$EXISTS" != "true" ]]; then
     echo "FAIL: Original was unexpectedly removed."
@@ -279,7 +332,7 @@ echo "PASS: Original was preserved."
 
 echo "TEST 11: Remove disposable original"
 
-./scripts/ledgerpoint.sh delete \
+bash scripts/ledgerpoint.sh delete \
     "$BLOB_NAME" --confirm
 
 echo "PASS: Disposable original deleted."
@@ -297,7 +350,7 @@ EXISTS="$(az storage blob exists \
     --name "$BLOB_NAME" \
     --auth-mode login \
     --query exists \
-    --output tsv)"
+    --output tsv | tr -d '\r')"
 
 if [[ "$EXISTS" != "false" ]]; then
     echo "FAIL: Test original still exists."

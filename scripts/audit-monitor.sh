@@ -2,8 +2,42 @@
 # Run from this contribution's root in Git Bash. No SAS URLs or tokens are uploaded.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
-RG=${RESOURCE_GROUP:-rg-ledgerpoint-capstone}
-WS=${LOG_ANALYTICS_WORKSPACE:-law-ledgerpoint-capstone}
+# Load deployment configuration
+
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$PROJECT_ROOT"
+
+CONFIG_FILE="$PROJECT_ROOT/config/ledgerpoint.env"
+
+if [[ -f "$CONFIG_FILE" ]]; then
+    source "$CONFIG_FILE"
+fi
+
+# Request missing parameters
+
+if [[ -z "${SUBSCRIPTION_ID:-}" ]]; then
+    read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
+fi
+
+if [[ -z "${RESOURCE_GROUP:-}" ]]; then
+    read -rp "Enter resource group name: " RESOURCE_GROUP
+fi
+
+if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
+    read -rp "Enter storage account name: " STORAGE_ACCOUNT
+fi
+
+if [[ -z "${LOG_ANALYTICS_WORKSPACE:-}" ]]; then
+    read -rp "Enter Log Analytics workspace name: " LOG_ANALYTICS_WORKSPACE
+fi
+
+az account set --subscription "$SUBSCRIPTION_ID"
+
+export SUBSCRIPTION_ID RESOURCE_GROUP STORAGE_ACCOUNT
+export LOG_ANALYTICS_WORKSPACE
+
+RG="$RESOURCE_GROUP"
+WS="$LOG_ANALYTICS_WORKSPACE"
 RULE=ledgerpoint-lifecycle-dcr
 TABLE=LedgerPointShareAudit_CL
 STREAM=Custom-LedgerPointShareAudit
@@ -14,8 +48,44 @@ trap 'rm -rf "$TMP"' EXIT
 workspace_id() { az monitor log-analytics workspace show -g "$RG" -n "$WS" --query id -o tsv | tr -d '\r'; }
 rule_id() { printf '%s/providers/Microsoft.Insights/dataCollectionRules/%s' "${1%/providers/*}" "$RULE"; }
 setup() {
-  local ws location dcr oid
+  local ws location dcr oid storage_id
+
+  # Retrieve the storage account location
+  location=$(az storage account show \
+      --name "$STORAGE_ACCOUNT" \
+      --resource-group "$RG" \
+      --query location \
+      --output tsv | tr -d '\r')
+
+  # Create or reuse Log Analytics workspace
+  az monitor log-analytics workspace create \
+      --resource-group "$RG" \
+      --workspace-name "$WS" \
+      --location "$location" \
+      --output none
+
   ws=$(workspace_id)
+  # Retrieve storage account resource ID
+
+storage_id=$(az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RG" \
+    --query id \
+    --output tsv | tr -d '\r')
+
+# Enable Azure Blob diagnostic logging
+
+az monitor diagnostic-settings create \
+    --name ledgerpoint-storage-audit \
+    --resource "$storage_id/blobServices/default" \
+    --workspace "$ws" \
+    --export-to-resource-specific true \
+    --logs '[
+        {"category":"StorageRead","enabled":true},
+        {"category":"StorageWrite","enabled":true},
+        {"category":"StorageDelete","enabled":true}
+    ]' \
+    --output none
   location=$(az monitor log-analytics workspace show -g "$RG" -n "$WS" --query location -o tsv | tr -d '\r')
   dcr=$(rule_id "$ws")
   python - "$TMP" "$ws" "$location" <<'PY'

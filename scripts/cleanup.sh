@@ -15,10 +15,35 @@ cd "$PROJECT_ROOT"
 # Dry-run by default: no deletion.
 MODE="${1:---dry-run}"
 
-if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
-    echo "ERROR: STORAGE_ACCOUNT is missing." >&2
-    exit 1
+# Load saved deployment configuration
+
+CONFIG_FILE="$PROJECT_ROOT/config/ledgerpoint.env"
+
+if [[ -f "$CONFIG_FILE" ]]; then
+    source "$CONFIG_FILE"
 fi
+
+# Request missing parameters
+
+if [[ -z "${SUBSCRIPTION_ID:-}" ]]; then
+    read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
+fi
+
+if [[ -z "${RESOURCE_GROUP:-}" ]]; then
+    read -rp "Enter resource group name: " RESOURCE_GROUP
+fi
+
+if [[ -z "${STORAGE_ACCOUNT:-}" ]]; then
+    read -rp "Enter storage account name: " STORAGE_ACCOUNT
+fi
+
+az account set --subscription "$SUBSCRIPTION_ID"
+
+# Verify the storage account exists in the selected resource group
+az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
+    --output none
 
 case "$MODE" in
     --dry-run)
@@ -68,6 +93,16 @@ NOW="$(date -u +%s)"
 EXPIRED=0
 REMOVED=0
 SKIPPED=0
+# Prepare the audit log before deleting any files
+
+if [[ "$MODE" == "--apply" ]]; then
+    mkdir -p logs
+
+    if [[ ! -s logs/ledgerpoint-audit.tsv ]]; then
+        printf 'timestamp_utc\tactor\toperation\ttarget\tresult\tdetails\n' \
+            > logs/ledgerpoint-audit.tsv
+    fi
+fi
 
 while IFS=$'\t' read -r BLOB MANAGED EXPIRY
 do

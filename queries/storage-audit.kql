@@ -1,22 +1,23 @@
 // LedgerPoint master audit. Generate private runnable KQL with audit-monitor.sh report.
 // All native Blob operations are retained. Time range is controlled by the workspace UI.
-// This custom table is assumed to contain events only for the LedgerPoint account.
+// Use a dedicated workspace/custom audit table and local audit logs for each deployment.
+// The report command substitutes the storage account and private identity maps.
 let Names = dynamic(__NAMES__);
 let Emails = dynamic(__EMAILS__);
-let Account = "lpg21795439984";
+let Account = "__STORAGE_ACCOUNT__";
 let WAT = (d:datetime) { iff(isnull(d), "", strcat(format_datetime(d + 1h, 'yyyy-MM-dd HH:mm:ss.fff'), " +01:00")) };
 let SafePath = (u:string) { url_decode(tostring(parse_url(u).Path)) };
 let OriginalHint = (d:string) { extract(@"^auditor-\d{8}T\d{6}Z-\d+-(.+)$", 1, d) };
 let Native = StorageBlobLogs
 | where AccountName =~ Account
 | extend Parsed = parse_url(Uri), Authentication=tostring(AuthenticationType), ReportedObjectId=tolower(tostring(RequesterObjectId)), ReportedUPN=tostring(RequesterUpn)
-| extend Parts=split(tostring(Parsed.Path), "/"), IsSAS=Authentication contains "sas"
-| extend Container=tostring(Parts[1]), Document=url_decode(strcat_array(array_slice(Parts,2,-1),"/")), HttpCode=toint(StatusCode)
+| extend Parts=split(trim_start(@"/+", tostring(Parsed.Path)), "/"), QueryParams=parse_json(tostring(Parsed["Query Parameters"])), IsSAS=Authentication contains "sas"
+| extend Container=tostring(Parts[0]), Document=iff(array_length(Parts) > 1, url_decode(strcat_array(array_slice(Parts,1,-1),"/")), ""), HttpCode=toint(StatusCode)
 | extend ReportedIdentity=coalesce(tostring(Names[ReportedObjectId]),tostring(Names[tolower(ReportedUPN)]),ReportedUPN,ReportedObjectId), ReportedEmail=coalesce(tostring(Emails[ReportedObjectId]),tostring(Emails[tolower(ReportedUPN)]),ReportedUPN)
 | extend Employee=case(IsSAS,"Unverified SAS accessor",Authentication =~ "OAuth",coalesce(ReportedIdentity,"Unverified OAuth identity"),"Unverified / system identity"), Email=iff(not(IsSAS) and Authentication =~ "OAuth",coalesce(ReportedEmail,"Not verified"),"Not verified")
 | extend IdentityBasis=case(IsSAS,"SAS: reported identity may be signer, not accessor",Authentication =~ "OAuth","Azure OAuth identity", "No verified individual identity")
 | extend Result=case(HttpCode between (200 .. 299),"SUCCESS",HttpCode==304,"NOT MODIFIED",HttpCode in (401,403),"ACCESS DENIED",HttpCode==404,"NOT FOUND",HttpCode>=400,"FAILED","CHECK STATUS")
-| extend IsCopyDeletion=Container == "temporary-shares" and isnotempty(Document) and OperationName =~ "DeleteBlob" and Result == "SUCCESS" and isempty(tostring(Parsed["Query Parameters"]["snapshot"])) and isempty(tostring(Parsed["Query Parameters"]["versionid"]))
+| extend IsCopyDeletion=Container == "temporary-shares" and isnotempty(Document) and OperationName =~ "DeleteBlob" and Result == "SUCCESS" and isempty(tostring(QueryParams["snapshot"])) and isempty(tostring(QueryParams["versionid"]))
 | extend Activity=case(IsCopyDeletion,"Sharing copy deleted",OperationName in~ ("PutBlob","PutBlockList","AppendBlock","PutPage","PutBlobFromUrl"),"Upload / Update",OperationName =~ "PutBlock","Upload block (staged)",OperationName in~ ("DeleteBlob","DeleteBlobVersion"),"Delete document",OperationName =~ "GetBlob" and IsSAS,"SAS view / download request",OperationName =~ "GetBlob","View / Download request",OperationName =~ "ListBlobs","List documents",OperationName in~ ("CopyBlob","CopyBlobFromUrl"),"Copy document",OperationName =~ "CopyBlobSource","Copy source",OperationName =~ "CopyBlobDestination","Copy destination",OperationName =~ "GetUserDelegationKey","Request sharing key",OperationName =~ "CreateContainer","Create container",OperationName =~ "DeleteContainer","Delete container",OperationName =~ "ListContainers","List containers",OperationName =~ "SetContainerACL","Change container access settings",OperationName =~ "SetBlobMetadata","Update document metadata",OperationName =~ "SetBlobTags","Update document tags",OperationName =~ "SetContainerMetadata","Update container metadata",OperationName)
 | project EventUTC=TimeGenerated, StorageAccount=AccountName, Container, Document, Employee, Email, IdentityBasis, ReportedIdentity, ReportedEmail, ReportedObjectId, ReportedUPN, Activity, OperationName, Authentication, CallerIpAddress, Result, StatusCode=tostring(StatusCode), StatusText, Category, SourcePath=SafePath(SourceUri), DestinationPath=SafePath(DestinationUri), SASHash=iff(IsSAS,AuthenticationHash,""), SasExpiryStatus, ClientRequestId, CorrelationId, RequesterAppId, Protocol, TlsVersion, DurationMs, RequestBodySize, ResponseBodySize, IsCopyDeletion, Source="Azure storage", EventId="";
 let Events = materialize(LedgerPointShareAudit_CL

@@ -23,7 +23,7 @@ revoke_blob() {
         --name "$share_name" \
         --auth-mode login \
         --query exists \
-        --output tsv)
+        --output tsv | tr -d '\r') || return 1
 
     if [[ "$exists" != "true" ]]; then
         echo "ERROR: Auditor copy not found: $share_name" >&2
@@ -37,12 +37,13 @@ revoke_blob() {
         --container-name temporary-shares \
         --name "$share_name" \
         --auth-mode login \
-        --output none
+        --output none || return 1
 
     if [[ -f logs/current-share-blob.txt ]] &&
        [[ "$(cat logs/current-share-blob.txt)" == "$share_name" ]]; then
 
-        rm -f -- logs/current-share-blob.txt
+        rm -f -- logs/current-share-blob.txt ||
+            echo "WARNING: Unable to remove local share reference." >&2
     fi
 
     echo "SUCCESS: Temporary auditor copy deleted."

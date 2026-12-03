@@ -23,7 +23,7 @@ share_blob() {
             ;;
     esac
 
-    if [[ ! "$minutes" =~ ^[0-9]+$ ]]; then
+    if [[ ! "$minutes" =~ ^[0-9]{1,2}$ ]]; then
         echo "ERROR: Duration must be a whole number." >&2
         return 1
     fi
@@ -41,7 +41,7 @@ share_blob() {
         --name "$original" \
         --auth-mode login \
         --query exists \
-        --output tsv)
+        --output tsv | tr -d '\r') || return 1
 
     if [[ "$exists" != "true" ]]; then
         echo "ERROR: Original document not found." >&2
@@ -53,9 +53,9 @@ share_blob() {
 
 
 
-    mkdir -p logs
+    mkdir -p logs || return 1
 
-    tmpdir=$(mktemp -d logs/.share-work.XXXXXXXX)
+    tmpdir=$(mktemp -d logs/.share-work.XXXXXXXX) || return 1
     tmpfile="$tmpdir/document"
 
     echo "Creating temporary auditor copy..." >&2
@@ -113,41 +113,38 @@ share_blob() {
     rmdir -- "$tmpdir"
 
 # Generate user delegation SAS.
-    if ! sas_url=$(az storage blob generate-sas \
+
+if ! sas_url=$(az storage blob generate-sas \
+    --account-name "$STORAGE_ACCOUNT" \
+    --container-name temporary-shares \
+    --name "$share_name" \
+    --permissions r \
+    --start "$start" \
+    --expiry "$expiry" \
+    --https-only \
+    --auth-mode login \
+    --as-user \
+    --full-uri \
+    --output tsv | tr -d '\r') ||
+    [[ "$sas_url" != https://* ]]; then
+
+    echo "ERROR: SAS generation failed." >&2
+
+    az storage blob delete \
         --account-name "$STORAGE_ACCOUNT" \
         --container-name temporary-shares \
         --name "$share_name" \
-        --permissions r \
-        --start "$start" \
-        --expiry "$expiry" \
-        --https-only \
         --auth-mode login \
-        --as-user \
-        --full-uri \
-        --output tsv); then
+        --output none || true
 
-        echo "ERROR: SAS generation failed." >&2
-
-        az storage blob delete \
-            --account-name "$STORAGE_ACCOUNT" \
-            --container-name temporary-shares \
-            --name "$share_name" \
-            --auth-mode login \
-            --output none || true
-
-        return 1
-    fi
-
-    if [[ "$sas_url" != https://* ]]; then
-        echo "ERROR: Invalid SAS URL returned." >&2
-        return 1
-    fi
+    return 1
+fi
 
 # Save identifier, never the SAS token.
-    printf '%s\n' "$share_name" > logs/current-share-blob.txt
+    printf '%s\n' "$share_name" > logs/current-share-blob.txt || return 1
 
 # Audit the temporary sharing resource.
-    audit_event SUCCESS "share-copy" "$share_name" "expiry=$expiry"
+    audit_event SUCCESS "share-copy" "$share_name" "expiry=$expiry" || return 1
 
     echo "SUCCESS: Auditor link created." >&2
     echo "Expires: $expiry" >&2
