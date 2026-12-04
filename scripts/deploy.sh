@@ -11,7 +11,7 @@ read -rp "Enter Azure subscription ID: " SUBSCRIPTION_ID
 read -rp "Enter resource group name: " RESOURCE_GROUP
 read -rp "Enter storage account name: " STORAGE_ACCOUNT
 
-LOCATION="eastus"
+read -rp "Enter Azure region: " LOCATION
 
 # Validate storage account name
 if [[ ! "$STORAGE_ACCOUNT" =~ ^[a-z0-9]{3,24}$ ]]; then
