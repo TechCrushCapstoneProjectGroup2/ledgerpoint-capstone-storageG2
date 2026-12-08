@@ -46,6 +46,24 @@ az storage account create \
     --public-network-access Enabled \
     --output none
 
+    # Assign storage data permissions to the deploying user
+
+USER_ID=$(az ad signed-in-user show --query id -o tsv | tr -d '\r')
+
+STORAGE_ID=$(az storage account show \
+    --name "$STORAGE_ACCOUNT" \
+    --resource-group "$RESOURCE_GROUP" \
+    --query id -o tsv | tr -d '\r')
+
+MSYS2_ARG_CONV_EXCL='*' az role assignment create \
+    --assignee-object-id "$USER_ID" \
+    --assignee-principal-type User \
+    --role "Storage Blob Data Contributor" \
+    --scope "$STORAGE_ID" \
+    --output none
+
+echo "Storage data permission assigned."
+
 # 5. Configure SAS expiration policy
 
 az storage account update \
